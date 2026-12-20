@@ -263,6 +263,11 @@ export type FormConfig = {
   /** Words to show when it worked; the action's own message is used when it has one. */
   success?: string;
   intro?: ReactNode;
+  /**
+   * For an action that answers "nothing saved yet: confirm this first" (a
+   * duplicate, the SMS cost): the question to ask, and what to send again.
+   */
+  confirmRetry?: (result: ActionResult) => { title: string; message: string; confirm: string; fields: Fields } | null;
 };
 
 /** A form in a full-screen sheet, posting to one website action. */
@@ -280,13 +285,22 @@ function ActionForm({ area, config, onClose }: { area: Area; config: FormConfig;
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  async function submit() {
+  async function submit(extra: Fields = {}) {
     setBusy(true);
     setMessage(null);
 
     try {
       const input = config.prepare ? config.prepare(values) : { fields: values as Fields, args: config.args };
-      const result = await runAction(area, config.action, { fields: input.fields, args: input.args ?? config.args });
+      const result = await runAction(area, config.action, { fields: { ...input.fields, ...extra }, args: input.args ?? config.args });
+      const retry = !result.ok && config.confirmRetry ? config.confirmRetry(result) : null;
+
+      if (retry) {
+        Alert.alert(retry.title, retry.message, [
+          { text: "Cancel", style: "cancel" },
+          { text: retry.confirm, onPress: () => void submit({ ...extra, ...retry.fields }) },
+        ]);
+        return;
+      }
 
       if (!result.ok) {
         setErrors(result.fieldErrors);
@@ -314,7 +328,7 @@ function ActionForm({ area, config, onClose }: { area: Area; config: FormConfig;
         {config.intro}
         {message ? <Notice tone="error">{message}</Notice> : null}
         <FieldList fields={config.fields} values={values} errors={errors} onChange={(name, value) => setValues((current) => ({ ...current, [name]: value }))} />
-        <Button label={config.submitLabel ?? "Save"} variant={config.danger ? "danger" : "primary"} busy={busy} onPress={submit} />
+        <Button label={config.submitLabel ?? "Save"} variant={config.danger ? "danger" : "primary"} busy={busy} onPress={() => submit()} />
       </ScrollView>
     </SafeAreaView>
   );
