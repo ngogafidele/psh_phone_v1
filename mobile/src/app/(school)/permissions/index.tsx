@@ -1,108 +1,151 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
-import { Alert, FlatList, RefreshControl, StyleSheet, Text, View } from "react-native";
 
-import { api } from "../../../api/client";
-import type { PermissionList, PermissionRow, PermissionStatus } from "../../../api/types";
-import { useApi } from "../../../api/useApi";
-import { useSchool } from "../../../auth/session";
+import { fmtNumber } from "../../../lib/format";
 import { formatKigali } from "../../../lib/time";
-import { Button, Choices, Muted, Notice } from "../../../ui/components";
-import { colors, space } from "../../../ui/theme";
+import { showTexts, SMS_LABEL, smsTone, withTextEditor } from "../../../school/discipline";
+import { useFrame } from "../../../school/frame";
+import { Button, Choices } from "../../../ui/components";
+import { confirmAction, FormModal, quickAction, useForms } from "../../../ui/forms";
+import { Badge, Downloads, Empty, Inline, Pager, Panel, Row, ViewScreen } from "../../../ui/kit";
 
-const FILTERS: { value: PermissionStatus; label: string }[] = [
-  { value: "out", label: "Out" },
-  { value: "overdue", label: "Overdue" },
-  { value: "upcoming", label: "Not left yet" },
-  { value: "returned", label: "Returned" },
-];
+type PermissionRow = {
+  id: string;
+  destination: string;
+  reason: string;
+  departsAt: string;
+  returnsBy: string;
+  returnedAt: string | null;
+  createdAt: string;
+  status: "upcoming" | "out" | "overdue" | "returned";
+  student: { id: string; studentNumber: string; name: string; parent1Phone: string | null };
+  grantedBy: { name: string };
+  returnRecordedBy: { name: string } | null;
+  guardianNotice: { id: string; status: string } | null;
+};
+type Data = {
+  permissions: PermissionRow[];
+  total: number;
+  page: number;
+  pageCount: number;
+  summary: { all: number; upcoming: number; out: number; overdue: number; returned: number };
+  smsBalance: number | null;
+  canText: boolean;
+  canResend: boolean;
+  canEditSms: boolean;
+  statusLabels: Record<string, string>;
+};
 
-/** The gate list: who is out or late, with Mark returned on each row. */
+const TONE = { upcoming: "info", out: "warning", overdue: "danger", returned: "success" } as const;
+
+/** Permissions to leave: the gate list with every control the website's page has. */
 export default function Permissions() {
-  const school = useSchool();
-  const params = useLocalSearchParams<{ status?: PermissionStatus }>();
-  const [status, setStatus] = useState<PermissionStatus>(params.status ?? "out");
-  const { data, error, loading, fetchedAt, reload } = useApi<PermissionList>(`/schools/${school.id}/permissions?status=${status}`);
-  const [returning, setReturning] = useState<string | null>(null);
-  const [message, setMessage] = useState<{ tone: "success" | "error"; text: string } | null>(null);
-
-  const markReturned = (row: PermissionRow) => {
-    Alert.alert(`Confirm ${row.student.name} is back?`, "The time now and your name are recorded.", [
-      { text: "Not yet", style: "cancel" },
-      {
-        text: "They are back",
-        onPress: async () => {
-          setReturning(row.id);
-          setMessage(null);
-
-          try {
-            await api(`/schools/${school.id}/permissions/${row.id}/return`, { method: "POST" });
-            setMessage({ tone: "success", text: `${row.student.name} is marked as returned.` });
-            await reload();
-          } catch (caught) {
-            setMessage({ tone: "error", text: (caught as Error).message });
-          } finally {
-            setReturning(null);
-          }
-        },
-      },
-    ]);
-  };
+  const params = useLocalSearchParams<{ status?: string }>();
+  const { area } = useFrame();
+  const forms = useForms();
+  const [status, setStatus] = useState<string>(params.status ?? "all");
+  const [page, setPage] = useState(1);
 
   return (
-    <View style={styles.screen}>
-      <View style={{ padding: space.lg, gap: space.md }}>
-        <Choices options={FILTERS} value={status} onChange={setStatus} />
-        {message ? <Notice tone={message.tone}>{message.text}</Notice> : null}
-        {error ? <Notice tone="error">{error}</Notice> : null}
-      </View>
+    <ViewScreen<Data> area={area} view="permissions.list" query={{ status: status === "all" ? undefined : status, page }} title="Permissions to leave">
+      {(data, reload) => (
+        <>
+          <Button label="Grant a permission" onPress={() => router.push("/students?then=permission")} />
+          <Choices
+            options={[
+              { value: "all", label: `All ${fmtNumber(data.summary.all)}` },
+              ...(["out", "overdue", "upcoming", "returned"] as const).map((key) => ({ value: key, label: `${data.statusLabels[key] ?? key} ${fmtNumber(data.summary[key])}` })),
+            ]}
+            value={status}
+            onChange={(next) => {
+              setStatus(next);
+              setPage(1);
+            }}
+          />
+          {data.permissions.length === 0 ? (
+            <Empty title={status === "all" ? "No permissions yet" : `None ${(data.statusLabels[status] ?? status).toLowerCase()} right now`} />
+          ) : (
+            data.permissions.map((row) => {
+              const notice = row.guardianNotice;
+              const offerText = data.canText && (notice === null || notice.status === "FAILED") && (data.canResend || notice === null);
 
-      <FlatList
-        data={data?.permissions ?? []}
-        keyExtractor={(item) => item.id}
-        refreshControl={<RefreshControl refreshing={loading} onRefresh={reload} />}
-        contentContainerStyle={{ paddingHorizontal: space.lg, paddingBottom: space.xl, gap: space.sm }}
-        ListEmptyComponent={data && !loading ? <Muted>Nobody here right now.</Muted> : undefined}
-        ListFooterComponent={
-          fetchedAt ? (
-            <Muted>
-              Updated {formatKigali(fetchedAt)}.{data && data.pageCount > 1 ? " Showing the newest 25." : ""}
-            </Muted>
-          ) : undefined
-        }
-        renderItem={({ item }) => (
-          <View style={styles.row}>
-            <Text style={styles.name} onPress={() => router.push(`/students/${item.student.id}`)}>
-              {item.student.name}
-            </Text>
-            <Text style={styles.meta}>
-              {item.destination} · {item.reason}
-            </Text>
-            <Text style={[styles.meta, item.status === "overdue" && { color: colors.danger }]}>
-              Left {formatKigali(item.departsAt)} · due back {formatKigali(item.returnsBy)}
-              {item.returnedAt ? ` · back ${formatKigali(item.returnedAt)}` : ""}
-            </Text>
-            <Text style={styles.meta}>Granted by {item.grantedBy}</Text>
-            {item.status === "out" || item.status === "overdue" ? (
-              <Button label="Mark returned" variant="secondary" busy={returning === item.id} onPress={() => markReturned(item)} />
-            ) : null}
-          </View>
-        )}
-      />
-    </View>
+              return (
+                <Panel key={row.id}>
+                  <Row
+                    title={row.student.name}
+                    lines={[
+                      `${row.destination} · ${row.reason}`,
+                      `Leaves ${formatKigali(row.departsAt)} · back by ${formatKigali(row.returnsBy)}`,
+                      row.returnedAt ? `Returned ${formatKigali(row.returnedAt)}${row.returnRecordedBy ? `, recorded by ${row.returnRecordedBy.name}` : ""}` : null,
+                      `Granted by ${row.grantedBy.name}`,
+                    ]}
+                    right={<Badge tone={TONE[row.status]}>{data.statusLabels[row.status] ?? row.status}</Badge>}
+                    href={`/students/profile/${row.student.id}`}
+                  />
+                  <Inline>
+                    {row.status === "out" || row.status === "overdue" ? (
+                      <Button
+                        label="Mark returned"
+                        onPress={() =>
+                          confirmAction(area, {
+                            title: `Confirm ${row.student.name} is back?`,
+                            message: "The time now and your name are recorded.",
+                            confirm: "They are back",
+                            action: "permissions.markReturned",
+                            fields: { permissionId: row.id },
+                            success: `${row.student.name} is marked as returned.`,
+                            onDone: reload,
+                          })
+                        }
+                      />
+                    ) : null}
+                    {notice ? <Badge tone={smsTone(notice.status)}>{`Parent SMS ${SMS_LABEL[notice.status] ?? notice.status}`}</Badge> : null}
+                    {notice && data.canText && notice.status === "SENT" ? (
+                      <Button label="Check delivery" variant="secondary" onPress={() => quickAction(area, "messaging.checkDelivery", { args: { smsMessageId: notice.id } }, "Checked.").then(reload)} />
+                    ) : null}
+                    {offerText ? (
+                      <Button
+                        label={notice ? "Text again" : "Text Parent 1"}
+                        variant="secondary"
+                        onPress={() =>
+                          data.canEditSms
+                            ? withTextEditor(area, forms.open, {
+                                preview: { action: "notices.previewPermissionText", args: { permissionId: row.id } },
+                                title: `Text ${row.student.name}'s Parent 1`,
+                                action: "permissions.textParent",
+                                fields: { permissionId: row.id },
+                                submitLabel: "Send",
+                                success: "Text sent.",
+                                onDone: reload,
+                              })
+                            : confirmAction(area, {
+                                title: `Text ${row.student.name}'s Parent 1?`,
+                                message: "It uses SMS from the school's wallet.",
+                                confirm: "Send",
+                                action: "permissions.textParent",
+                                fields: { permissionId: row.id },
+                                success: "Text sent.",
+                                onDone: reload,
+                              })
+                        }
+                      />
+                    ) : null}
+                    {notice && data.canEditSms ? <Button label="See the texts" variant="secondary" onPress={() => showTexts(area, { permissionId: row.id })} /> : null}
+                  </Inline>
+                  <Downloads area={area} label="Slip" pdf={`permissions/${row.id}/slip`} />
+                </Panel>
+              );
+            })
+          )}
+          <Pager page={data.page} pageCount={data.pageCount} onPage={setPage} />
+          <Downloads
+            area={area}
+            pdf={`permissions/export?format=pdf${status === "all" ? "" : `&status=${status}`}`}
+            excel={`permissions/export${status === "all" ? "" : `?status=${status}`}`}
+          />
+          <FormModal area={area} config={forms.config} onClose={forms.close} />
+        </>
+      )}
+    </ViewScreen>
   );
 }
-
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.background },
-  row: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 10,
-    padding: space.md,
-    gap: 4,
-  },
-  name: { fontSize: 16, fontWeight: "600", color: colors.primary },
-  meta: { fontSize: 13, color: colors.muted },
-});
