@@ -313,6 +313,11 @@ PINDO_SENDER_ID="SENDER_ID"
 # Make it on the server with: openssl rand -hex 32
 PINDO_WEBHOOK_SECRET="A_NEW_RANDOM_SECRET"
 
+# Signs the phone app's sign-in tokens (/api/mobile/v1). Without it the website
+# works as before and the phone API answers "not switched on". Use a different
+# value on testing and production. Make it on the server with: openssl rand -base64 32
+MOBILE_TOKEN_SECRET="A_NEW_RANDOM_SECRET"
+
 # Locks the account links that System Monitors can view until they are used.
 # Make it on the server with: openssl rand -base64 32
 SETUP_LINK_KEY="A_NEW_RANDOM_KEY"

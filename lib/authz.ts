@@ -8,6 +8,7 @@ import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { isSwitchableFeature, type FeatureKey } from "@/lib/features";
 import { signInNameOf } from "@/lib/account-names";
+import { currentMobileCaller } from "@/lib/mobile/context";
 import type { School, SchoolMembership } from "@/lib/generated/prisma/client";
 import { SchoolRole, SystemRole } from "@/lib/generated/prisma/enums";
 
@@ -49,9 +50,13 @@ export const CHANGE_PASSWORD_PATH = "/change-password";
  * renders can each ask for the user without repeating the work.
  */
 export const getCurrentUser = cache(async (): Promise<AuthUser | null> => {
-  const session = await getServerSession(authOptions);
+  // A request from the phone app carries a verified phone session instead of
+  // NextAuth's cookie (lib/mobile/context.ts). Everything after this point is
+  // the same for both: the row is re-read and must still be active.
+  const mobile = currentMobileCaller();
+  const userId = mobile ? mobile.userId : (await getServerSession(authOptions))?.user?.id;
 
-  if (!session?.user?.id) {
+  if (!userId) {
     return null;
   }
 
@@ -59,7 +64,7 @@ export const getCurrentUser = cache(async (): Promise<AuthUser | null> => {
   // Re-read the row so a deactivated account loses access immediately rather
   // than when their JWT happens to expire.
   const user = await prisma.user.findUnique({
-    where: { id: session.user.id },
+    where: { id: userId },
     select: {
       id: true,
       name: true,

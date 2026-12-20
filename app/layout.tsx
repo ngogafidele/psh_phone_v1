@@ -1,10 +1,11 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 
 import { Suspense } from "react";
 
 import { AppToaster } from "@/components/layout/app-toaster";
 import { NavigationProgress } from "@/components/layout/navigation-progress";
+import { ServiceWorkerRegister } from "@/components/pwa/service-worker-register";
 import { APP_NAME, COMPANY_NAME } from "@/lib/constants";
 
 import "./globals.css";
@@ -29,6 +30,23 @@ export const metadata: Metadata = {
   applicationName: APP_NAME,
   authors: [{ name: COMPANY_NAME }],
   publisher: COMPANY_NAME,
+  // Opened from an iPhone's home screen: full screen, under the product's name.
+  appleWebApp: {
+    capable: true,
+    title: APP_NAME,
+    statusBarStyle: "default",
+  },
+};
+
+/**
+ * The browser bar takes the product's blue on phones, and the page may run
+ * under a notch (the layout already keeps its content inside the safe area).
+ */
+export const viewport: Viewport = {
+  themeColor: "#2563eb",
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -51,6 +69,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         </Suspense>
         {children}
         <AppToaster />
+        {/* The installable web app: offline page, cached app files, install prompt. */}
+        <ServiceWorkerRegister />
       </body>
     </html>
   );
