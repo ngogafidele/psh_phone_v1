@@ -4,6 +4,7 @@ import { ChevronDown, LogOut } from "lucide-react";
 import { signOut } from "next-auth/react";
 
 import { ViewAsMenuItems, type ViewAs } from "@/components/layout/view-as";
+import { InstallAppItem } from "@/components/pwa/install-app-item";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
   DropdownMenu,
@@ -12,6 +13,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { clearAppCaches } from "@/lib/pwa/install-prompt";
 import { cn } from "@/lib/utils";
 
 /**
@@ -75,7 +77,15 @@ export function UserMenu({
           </>
         ) : null}
 
-        <DropdownMenuItem onClick={() => signOut({ callbackUrl: "/login" })}>
+        <InstallAppItem />
+
+        <DropdownMenuItem
+          onClick={async () => {
+            // A shared phone keeps nothing from the last person.
+            await clearAppCaches();
+            await signOut({ callbackUrl: "/login" });
+          }}
+        >
           <LogOut />
           Sign out
         </DropdownMenuItem>

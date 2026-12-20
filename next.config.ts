@@ -15,6 +15,24 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ["pdfkit", "exceljs"],
 
   /**
+   * The service worker (public/sw.js) must never be cached by the browser or a
+   * proxy, or a fixed version could take days to reach phones. It controls the
+   * whole site, so its scope is "/".
+   */
+  async headers() {
+    return [
+      {
+        source: "/sw.js",
+        headers: [
+          { key: "Content-Type", value: "application/javascript; charset=utf-8" },
+          { key: "Cache-Control", value: "no-cache, no-store, must-revalidate" },
+          { key: "Service-Worker-Allowed", value: "/" },
+        ],
+      },
+    ];
+  },
+
+  /**
    * The contract download reads a file from `documents/` at runtime. Listed so
    * a standalone or serverless build carries it, not only a checkout.
    */
