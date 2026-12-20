@@ -14,6 +14,8 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // Installed Claude skills: third-party scripts, not app code.
     ".claude/**",
+    // The Expo phone app has its own TypeScript setup and checks (mobile/).
+    "mobile/**",
   ]),
 ]);
 
