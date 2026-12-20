@@ -269,6 +269,7 @@ model User {
   supportChats                SupportChat[]              @relation("SupportChatUser")
   supportChatsDone            SupportChat[]              @relation("SupportChatDoneBy")
   supportMessages             SupportMessage[]           @relation("SupportMessageSender")
+  mobileSessions              MobileSession[]
 
   @@index([systemRole])
 }
@@ -1457,16 +1458,16 @@ model StaffMember {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  school              School                  @relation(fields: [schoolId], references: [id], onDelete: Cascade)
-  user                User?                   @relation("StaffAccount", fields: [userId], references: [id], onDelete: SetNull)
-  deletedBy           User?                   @relation("StaffMemberDeletedBy", fields: [deletedById], references: [id], onDelete: Restrict)
-  studiesManagerSetBy User?                   @relation("StaffStudiesManagerSetBy", fields: [studiesManagerSetById], references: [id], onDelete: Restrict)
-  disciplineManagerSetBy User?                @relation("StaffDisciplineManagerSetBy", fields: [disciplineManagerSetById], references: [id], onDelete: Restrict)
-  assignments        StaffAssignment[]
-  attendance          StaffAttendanceRecord[]
-  leave               StaffLeaveRequest[]
-  subjectsTaught      SubjectTeacher[]
-  lessons             TimetableEntry[]
+  school                 School                  @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  user                   User?                   @relation("StaffAccount", fields: [userId], references: [id], onDelete: SetNull)
+  deletedBy              User?                   @relation("StaffMemberDeletedBy", fields: [deletedById], references: [id], onDelete: Restrict)
+  studiesManagerSetBy    User?                   @relation("StaffStudiesManagerSetBy", fields: [studiesManagerSetById], references: [id], onDelete: Restrict)
+  disciplineManagerSetBy User?                   @relation("StaffDisciplineManagerSetBy", fields: [disciplineManagerSetById], references: [id], onDelete: Restrict)
+  assignments            StaffAssignment[]
+  attendance             StaffAttendanceRecord[]
+  leave                  StaffLeaveRequest[]
+  subjectsTaught         SubjectTeacher[]
+  lessons                TimetableEntry[]
 
   @@unique([schoolId, staffNumber])
   @@unique([schoolId, userId])
@@ -2373,4 +2374,48 @@ model SupportImage {
 
   @@unique([messageId, position])
   @@index([schoolId])
+}
+
+// ---------------------------------------------------------------------------
+// Phone app sessions (2026-12-20)
+// ---------------------------------------------------------------------------
+
+/// One signed-in phone (the Prime School Hub app, /api/mobile/v1). The website
+/// keeps NextAuth's cookie and never uses this table.
+///
+/// The phone holds a short access token naming this row, and a refresh token
+/// whose SHA-256 hash is kept here, replaced on every refresh. Every API call
+/// checks the row is still open, so signing a phone out, or an administrator
+/// ending its session, takes effect at once. A refresh token used a second
+/// time (stolen and replayed) revokes the row. Never deleted, so who signed in
+/// from which phone stays on record; ended rows carry `revokedAt`.
+model MobileSession {
+  id                String    @id @default(cuid())
+  userId            String
+  /// SHA-256 of the current refresh token, hex. Unique so a lookup by token is
+  /// one index probe.
+  refreshTokenHash  String    @unique
+  /// SHA-256 of the refresh token it replaced, so a replay of that one is
+  /// recognised and ends the session.
+  previousTokenHash String?   @unique
+  /// What the phone called itself at sign-in ("Samsung A15"), for a list of
+  /// signed-in phones.
+  deviceName        String?
+  /// "android" or "ios".
+  platform          String?
+  appVersion        String?
+  /// For push notifications later (Expo push token). Null until the app asks.
+  pushToken         String?
+  createdAt         DateTime  @default(now())
+  lastUsedAt        DateTime  @default(now())
+  /// When the current refresh token stops working.
+  expiresAt         DateTime
+  revokedAt         DateTime?
+  /// Why it ended: "signed_out", "refresh_reuse", "account", "admin".
+  revokedReason     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([userId, revokedAt])
 }
