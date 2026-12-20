@@ -1,9 +1,13 @@
 import { Redirect, Stack } from "expo-router";
 
 import { useSession } from "../../auth/session";
+import { FrameProvider } from "../../school/frame";
 import { colors } from "../../ui/theme";
 
-/** Every screen inside a school: only for someone signed in with a school chosen. */
+/**
+ * Every screen inside a school: only for someone signed in with a school
+ * chosen. Screens set their own titles from what they load.
+ */
 export default function SchoolLayout() {
   const { state } = useSession();
 
@@ -16,21 +20,22 @@ export default function SchoolLayout() {
   }
 
   return (
-    <Stack
-      screenOptions={{
-        headerStyle: { backgroundColor: colors.surface },
-        headerTintColor: colors.text,
-        headerTitleStyle: { fontWeight: "600" },
-        contentStyle: { backgroundColor: colors.background },
-      }}
-    >
-      <Stack.Screen name="today" options={{ title: state.school.name }} />
-      <Stack.Screen name="students/index" options={{ title: "Find a student" }} />
-      <Stack.Screen name="students/[studentId]" options={{ title: "Student" }} />
-      <Stack.Screen name="permissions/index" options={{ title: "Permissions to leave" }} />
-      <Stack.Screen name="permissions/new" options={{ title: "Grant permission" }} />
-      <Stack.Screen name="discipline/new" options={{ title: "Record a violation" }} />
-      <Stack.Screen name="account" options={{ title: "Account" }} />
-    </Stack>
+    <FrameProvider>
+      <Stack
+        screenOptions={{
+          headerStyle: { backgroundColor: colors.surface },
+          headerTintColor: colors.text,
+          headerTitleStyle: { fontWeight: "600" },
+          contentStyle: { backgroundColor: colors.background },
+          headerBackTitle: "Back",
+        }}
+      >
+        <Stack.Screen name="today" options={{ title: state.school.name }} />
+        <Stack.Screen name="students/index" options={{ title: "Find a student" }} />
+        <Stack.Screen name="permissions/new" options={{ title: "Grant permission" }} />
+        <Stack.Screen name="discipline/new" options={{ title: "Record a violation" }} />
+        <Stack.Screen name="account" options={{ title: "Account" }} />
+      </Stack>
+    </FrameProvider>
   );
 }

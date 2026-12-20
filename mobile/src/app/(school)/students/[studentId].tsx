@@ -95,6 +95,11 @@ export default function StudentCardScreen() {
                 }
               />
             ) : null}
+            <Button
+              label="Full profile, details and history"
+              variant="secondary"
+              onPress={() => router.push(`/students/profile/${student.id}`)}
+            />
           </View>
         </>
       ) : null}

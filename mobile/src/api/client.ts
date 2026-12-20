@@ -131,6 +131,45 @@ async function freshAccessToken(): Promise<string> {
   return refreshing;
 }
 
+/** A current access token, refreshing it first when it has run out. For downloads. */
+export function accessToken(): Promise<string> {
+  return freshAccessToken();
+}
+
+/** The app's standard headers with the access token, for a request built elsewhere. */
+export async function authorizedHeaders(): Promise<Record<string, string>> {
+  const { "Content-Type": _json, ...rest } = headers();
+
+  return { ...rest, Authorization: `Bearer ${await freshAccessToken()}` };
+}
+
+/**
+ * Sends multipart form data (a file and fields), for the website's uploads:
+ * a profile photo, a students or marks spreadsheet, a support picture.
+ */
+export async function apiUpload<T>(path: string, form: FormData): Promise<T> {
+  const { "Content-Type": _json, ...rest } = headers();
+  const token = await freshAccessToken();
+  const response = await send(
+    path,
+    { method: "POST", headers: { ...rest, Authorization: `Bearer ${token}` }, body: form },
+    true,
+  );
+  const body = await readBody(response);
+
+  if (response.status === 401) {
+    await clearTokens();
+    onSignedOut?.();
+    throw new SignedOutError();
+  }
+
+  if (!response.ok) {
+    throw errorFrom(response, body);
+  }
+
+  return body as T;
+}
+
 export async function api<T>(path: string, options: { method?: "GET" | "POST"; body?: unknown } = {}): Promise<T> {
   const method = options.method ?? "GET";
   const isWrite = method !== "GET";
