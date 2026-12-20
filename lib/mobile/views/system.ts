@@ -1,6 +1,7 @@
 import "server-only";
 
 import { getAccessibleSchools, requireSystemMonitor } from "@/lib/authz";
+import { SWITCHABLE_FEATURES } from "@/lib/features";
 import { prisma } from "@/lib/db";
 import { isBudgetPeriod, periodFromSlug } from "@/lib/finance";
 import type { SystemView } from "@/lib/mobile/registry";
@@ -53,6 +54,7 @@ const overview: SystemView = async () => {
     monitors,
     accountLinks,
     smsProvider,
+    features: SWITCHABLE_FEATURES.map((feature) => ({ key: feature.key, label: feature.name })),
   };
 };
 

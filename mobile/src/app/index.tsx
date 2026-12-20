@@ -19,5 +19,9 @@ export default function Index() {
     return <Redirect href="/sign-in" />;
   }
 
+  if (!state.school && state.me.user.isSystemMonitor) {
+    return <Redirect href="/system" />;
+  }
+
   return <Redirect href={state.school ? "/today" : "/choose-school"} />;
 }

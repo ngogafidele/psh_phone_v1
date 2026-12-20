@@ -268,6 +268,11 @@ export type FormConfig = {
    * duplicate, the SMS cost): the question to ask, and what to send again.
    */
   confirmRetry?: (result: ActionResult) => { title: string; message: string; confirm: string; fields: Fields } | null;
+  /**
+   * For an action that refuses with a question needing more than a tap (the
+   * school's name typed): return true to close this form and take it from there.
+   */
+  onRefused?: (result: ActionResult, sent: Fields) => boolean;
 };
 
 /** A form in a full-screen sheet, posting to one website action. */
@@ -299,6 +304,11 @@ function ActionForm({ area, config, onClose }: { area: Area; config: FormConfig;
           { text: "Cancel", style: "cancel" },
           { text: retry.confirm, onPress: () => void submit({ ...extra, ...retry.fields }) },
         ]);
+        return;
+      }
+
+      if (!result.ok && config.onRefused?.(result, { ...input.fields, ...extra })) {
+        onClose();
         return;
       }
 

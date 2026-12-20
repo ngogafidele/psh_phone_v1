@@ -13,7 +13,7 @@ export default function ChooseSchool() {
 
   if (state.status !== "signedIn") return null;
 
-  if (state.me.schools.length === 0) {
+  if (state.me.schools.length === 0 && !state.me.user.isSystemMonitor) {
     return (
       <Screen>
         <Muted>Your account is not linked to any school yet. Ask your school's System Monitor to add you.</Muted>
@@ -23,6 +23,14 @@ export default function ChooseSchool() {
 
   return (
     <Screen>
+      {state.me.user.isSystemMonitor ? (
+        <Pressable accessibilityRole="button" onPress={() => router.replace("/system")}>
+          <Card>
+            <Text style={{ fontSize: 16, fontWeight: "600", color: colors.text }}>All schools</Text>
+            <Muted>System Monitor: schools, SMS, accounts, finances and Help</Muted>
+          </Card>
+        </Pressable>
+      ) : null}
       {state.me.schools.map((school) => (
         <Pressable
           key={school.id}
