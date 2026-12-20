@@ -119,7 +119,7 @@ export type PickedFile = { uri: string; name: string; mimeType?: string | null }
 export async function runUploadAction<R extends ActionResult = ActionResult>(
   area: Area,
   action: string,
-  input: { file?: { field: string; picked: PickedFile }; fields?: Fields; args?: Record<string, unknown> },
+  input: { file?: { field: string; picked: PickedFile }; files?: { field: string; picked: PickedFile }[]; fields?: Fields; args?: Record<string, unknown> },
 ): Promise<R> {
   const form = new FormData();
 
@@ -135,12 +135,12 @@ export async function runUploadAction<R extends ActionResult = ActionResult>(
     }
   }
 
-  if (input.file) {
+  for (const file of [...(input.file ? [input.file] : []), ...(input.files ?? [])]) {
     // React Native's FormData sends a local file from its uri.
-    form.append(input.file.field, {
-      uri: input.file.picked.uri,
-      name: input.file.picked.name,
-      type: input.file.picked.mimeType ?? "application/octet-stream",
+    form.append(file.field, {
+      uri: file.picked.uri,
+      name: file.picked.name,
+      type: file.picked.mimeType ?? "application/octet-stream",
     } as unknown as Blob);
   }
 

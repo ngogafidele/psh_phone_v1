@@ -67,6 +67,7 @@ const school: SchoolView = async ({ schoolId }) => {
       logoPublicId: access.school.logoPublicId,
       phone: access.school.phone,
       email: access.school.email,
+      postalAddress: access.school.postalAddress,
     },
     user: { id: access.user.id, name: access.user.name },
     role: access.role,

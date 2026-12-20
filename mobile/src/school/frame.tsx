@@ -46,6 +46,7 @@ export type Frame = {
     logoPublicId: string | null;
     phone: string | null;
     email: string | null;
+    postalAddress?: string | null;
   };
   user: { id: string; name: string };
   role: "SCHOOL_ADMIN" | "STAFF" | "SYSTEM_MONITOR";
