@@ -4,19 +4,26 @@ The Android app (Expo SDK 58, Expo Router, TypeScript) for staff and school admi
 web app's phone API, `/api/mobile/v1` (see `../context/mobile-api.md`), and stores nothing about students or
 parents on the phone: only the sign-in token (in the Android Keystore) and the chosen school.
 
-## What it does (version 1)
+## What it does
 
-| Screen | File |
+Everything the website does, for every role (phone parity, 2026-12-20). Screens are in `src/app/`:
+
+| Area | Screens |
 | --- | --- |
-| Sign in | `src/app/sign-in.tsx` |
-| Choose a school (members of several) | `src/app/choose-school.tsx` |
-| Today: out, overdue, not left yet, quick actions | `src/app/(school)/today.tsx` |
-| Find a student | `src/app/(school)/students/index.tsx` |
-| Student card with Call Parent 1 | `src/app/(school)/students/[studentId].tsx` |
-| Gate list with Mark returned | `src/app/(school)/permissions/index.tsx` |
-| Grant permission to leave | `src/app/(school)/permissions/new.tsx` |
-| Record a violation | `src/app/(school)/discipline/new.tsx` |
-| Account and sign out | `src/app/(school)/account.tsx` |
+| Signing in | `sign-in.tsx`, `choose-school.tsx` |
+| Home | `(school)/today.tsx`: counts, what needs attention, the gate, quick actions, every feature |
+| Students | `(school)/students/`: overview, list with filters, class, full profile (edit, photo, guardians, move, leave, delete), Excel import, gate card |
+| Staff | `(school)/staff/`: list, add, profile (edit, role, posts, leave, login, reset password) |
+| Discipline | `(school)/discipline/`: overview, violations, class, student, record, decisions, SMS |
+| Permissions | `(school)/permissions/`: gate list, grant, return, edit |
+| Messaging | `(school)/messaging/`: broadcasts, compose with the SMS cost, credit requests |
+| Studies | `(school)/studies/`: levels and subjects (TVET modules, trades, RTB list, pass lines), mark sheets with tests, marks entry and Excel upload, re-assessments, results, remarks, marksheet, report cards |
+| Timetable | `(school)/timetable/`: bell schedules, class lessons, teacher weeks, cover |
+| Settings, Deleted, Help | `(school)/settings.tsx`, `deleted.tsx` (monitors), `support.tsx` |
+| System Monitor | `system/`: schools (create, features, classification), SMS credit and provider, accounts and links, finances, budgets, invoices, Help inbox |
+
+Downloads (PDF and Excel) are the website's own files, fetched with the phone's sign-in and handed to
+Android's share sheet (`downloadAndShare` in `src/api/school.ts`).
 
 Everything the server decides (who may see what, the 404 for another school, the points cap, the SMS
 wallet) stays on the server; the app only shows the server's answer in its own words.
@@ -40,7 +47,7 @@ Sign in with a demo account from `../DEMO_ACCOUNTS.md` when using the seeded loc
 
 ```bash
 npm run typecheck   # TypeScript
-npm test            # unit tests (Kigali time helpers)
+npm test            # unit tests (Kigali time, budget periods)
 npx expo export --platform android   # proves the Android bundle builds
 ```
 

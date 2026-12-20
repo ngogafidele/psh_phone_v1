@@ -22,6 +22,7 @@ export default function RootLayout() {
           <Stack.Screen name="sign-in" options={{ headerShown: false }} />
           <Stack.Screen name="choose-school" options={{ title: "Choose a school" }} />
           <Stack.Screen name="(school)" options={{ headerShown: false }} />
+          <Stack.Screen name="system" options={{ headerShown: false }} />
         </Stack>
       </SessionProvider>
     </SafeAreaProvider>

@@ -1,107 +1,180 @@
-import { Link, router } from "expo-router";
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { Stack, router, type Href } from "expo-router";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import type { PermissionList } from "../../api/types";
 import { useApi } from "../../api/useApi";
-import { useSchool, useSession } from "../../auth/session";
+import { useSession } from "../../auth/session";
+import { fmtDay, fmtNumber } from "../../lib/format";
 import { formatKigali } from "../../lib/time";
-import { Button, Card, Muted, Notice } from "../../ui/components";
+import { useFrame } from "../../school/frame";
+import { Button, Notice } from "../../ui/components";
+import { Downloads, Inline, Row, Section, Stat, StatGrid, ViewScreen } from "../../ui/kit";
 import { colors, space } from "../../ui/theme";
 
-/** The gate at a glance: who is out, who is late, and the two main jobs. */
-export default function Today() {
-  const school = useSchool();
+type Dashboard = {
+  stats: {
+    students: number;
+    classes: number;
+    staff: number;
+    violations: number;
+    disciplineRecordsThisTerm: number;
+    smsSentThisTerm: number;
+    smsWallet: number;
+    subjects: number;
+  };
+  academicYear: { name: string } | null;
+  term: { name: string; startDate: string; endDate: string } | null;
+  offered: string[];
+  settings: boolean;
+  attention: string[];
+};
+
+/** Where each feature opens on the phone. */
+const FEATURE_HREF: Record<string, Href> = {
+  students: "/students/overview",
+  staff: "/staff",
+  discipline: "/discipline",
+  messaging: "/messaging",
+  permissions: "/permissions",
+  studies: "/studies",
+  timetable: "/timetable",
+};
+
+/**
+ * The school's first screen, as the website's dashboard: who and when, the
+ * key figures, what needs attention, the gate at a glance, and every feature
+ * this person is offered.
+ */
+export default function Home() {
+  const { frame, area, error: frameError } = useFrame();
   const { state } = useSession();
-  const permissionsOn = school.features.includes("permissions");
-  const disciplineOn = school.features.includes("discipline");
-  const { data, error, loading, fetchedAt, reload } = useApi<PermissionList>(
-    permissionsOn ? `/schools/${school.id}/permissions?status=overdue` : null,
-  );
-
-  const name = state.status === "signedIn" ? state.me.user.name.split(" ")[0] : "";
+  const permissionsOn = frame?.features.some((feature) => feature.key === "permissions") ?? false;
+  const gate = useApi<PermissionList>(permissionsOn ? `/schools/${area.kind === "school" ? area.schoolId : ""}/permissions?status=overdue` : null);
+  const me = state.status === "signedIn" ? state.me : null;
+  const w = frame?.wording;
 
   return (
-    <SafeAreaView style={{ flex: 1 }} edges={["bottom", "left", "right"]}>
-      <ScrollView
-        contentContainerStyle={styles.content}
-        refreshControl={<RefreshControl refreshing={loading} onRefresh={reload} />}
-      >
-        <Text style={styles.hello}>Hello{name ? `, ${name}` : ""}</Text>
+    <ViewScreen<Dashboard> area={area} view="dashboard">
+      {(data) => (
+        <>
+          <Stack.Screen options={{ title: frame?.school.name ?? "School" }} />
+          {frameError ? <Notice tone="error">{frameError}</Notice> : null}
 
-        {error ? <Notice tone="error">{error}</Notice> : null}
-
-        {permissionsOn && data ? (
-          <View style={styles.stats}>
-            <Stat label="Out now" value={data.summary.out} onPress={() => router.push("/permissions?status=out")} />
-            <Stat
-              label="Overdue"
-              value={data.summary.overdue}
-              tone={data.summary.overdue > 0 ? "danger" : undefined}
-              onPress={() => router.push("/permissions?status=overdue")}
-            />
-            <Stat label="Not left yet" value={data.summary.upcoming} onPress={() => router.push("/permissions?status=upcoming")} />
+          <View style={{ gap: 2 }}>
+            <Text style={styles.hello}>Hello{me ? `, ${me.user.name.split(" ")[0]}` : ""}</Text>
+            <Text style={styles.muted}>
+              {data.academicYear
+                ? `${data.academicYear.name}${data.term ? ` · ${data.term.name}, ${fmtDay(data.term.startDate)} to ${fmtDay(data.term.endDate)}` : ""}`
+                : "No academic year has been set up for this school yet."}
+            </Text>
           </View>
-        ) : null}
 
-        <View style={{ gap: space.sm }}>
-          {permissionsOn ? (
-            <Button label="Grant a permission to leave" onPress={() => router.push("/students?then=permission")} />
-          ) : null}
-          {disciplineOn ? (
-            <Button label="Record a violation" variant="secondary" onPress={() => router.push("/students?then=violation")} />
-          ) : null}
-          <Button label="Find a student" variant="secondary" onPress={() => router.push("/students")} />
-        </View>
+          <StatGrid>
+            {data.offered.includes("students") ? (
+              <Stat
+                label="Students"
+                value={fmtNumber(data.stats.students)}
+                hint={`${fmtNumber(data.stats.classes)} ${data.stats.classes === 1 ? (w?.class ?? "class") : (w?.classes ?? "classes")}`}
+                onPress={() => router.push("/students/overview")}
+              />
+            ) : null}
+            {data.offered.includes("staff") ? (
+              <Stat label="Staff" value={fmtNumber(data.stats.staff)} onPress={() => router.push("/staff")} />
+            ) : null}
+            {data.offered.includes("discipline") && data.term ? (
+              <Stat
+                label="Violations recorded"
+                value={fmtNumber(data.stats.disciplineRecordsThisTerm)}
+                hint={`In ${data.term.name}`}
+                onPress={() => router.push("/discipline")}
+              />
+            ) : null}
+            {data.offered.includes("messaging") ? (
+              <Stat
+                label="SMS left"
+                value={fmtNumber(data.stats.smsWallet)}
+                tone={data.stats.smsWallet <= 0 ? "danger" : undefined}
+                hint={data.term ? `${fmtNumber(data.stats.smsSentThisTerm)} sent in ${data.term.name}` : "In the school's wallet"}
+                onPress={() => router.push("/messaging")}
+              />
+            ) : data.offered.includes("studies") ? (
+              <Stat label={w?.Subjects ?? "Subjects"} value={fmtNumber(data.stats.subjects)} hint="Offered" onPress={() => router.push("/studies")} />
+            ) : null}
+          </StatGrid>
 
-        {permissionsOn && data && data.permissions.length > 0 ? (
-          <Card>
-            <Text style={styles.cardTitle}>Overdue</Text>
-            {data.permissions.slice(0, 5).map((row) => (
-              <Link key={row.id} href={`/students/${row.student.id}`} asChild>
-                <Pressable accessibilityRole="link" style={styles.row}>
-                  <Text style={styles.rowName}>{row.student.name}</Text>
-                  <Text style={styles.late}>Due back {formatKigali(row.returnsBy)}</Text>
+          {data.attention.length > 0 ? (
+            <Section title="Needs attention">
+              {data.attention.includes("no_sms") ? (
+                <Pressable onPress={() => router.push("/messaging")}>
+                  <Notice tone="warning">The school has no SMS left, so no texts can go to parents. Go to Messaging.</Notice>
                 </Pressable>
-              </Link>
-            ))}
-          </Card>
-        ) : null}
+              ) : null}
+              {data.attention.includes("no_year") ? (
+                <Pressable onPress={() => router.push("/settings")}>
+                  <Notice tone="warning">
+                    No academic year is set up yet, so {w?.classes ?? "classes"} and terms cannot be used. Go to settings.
+                  </Notice>
+                </Pressable>
+              ) : null}
+            </Section>
+          ) : null}
 
-        {fetchedAt ? <Muted>Updated {formatKigali(fetchedAt)}. Pull down to refresh.</Muted> : null}
+          {permissionsOn && gate.data ? (
+            <Section title="At the gate">
+              <StatGrid>
+                <Stat label="Out now" value={gate.data.summary.out} onPress={() => router.push("/permissions?status=out")} />
+                <Stat
+                  label="Overdue"
+                  value={gate.data.summary.overdue}
+                  tone={gate.data.summary.overdue > 0 ? "danger" : undefined}
+                  onPress={() => router.push("/permissions?status=overdue")}
+                />
+              </StatGrid>
+              {gate.data.permissions.slice(0, 5).map((row) => (
+                <Row
+                  key={row.id}
+                  title={row.student.name}
+                  lines={[`Due back ${formatKigali(row.returnsBy)}`]}
+                  href={`/students/${row.student.id}`}
+                />
+              ))}
+            </Section>
+          ) : null}
 
-        <Button label="Account" variant="secondary" onPress={() => router.push("/account")} />
-      </ScrollView>
-    </SafeAreaView>
-  );
-}
+          <View style={{ gap: space.sm }}>
+            {permissionsOn ? <Button label="Grant a permission to leave" onPress={() => router.push("/students?then=permission")} /> : null}
+            {data.offered.includes("discipline") ? (
+              <Button label="Record a violation" variant="secondary" onPress={() => router.push("/students?then=violation")} />
+            ) : null}
+            <Button label="Find a student" variant="secondary" onPress={() => router.push("/students")} />
+          </View>
 
-function Stat({ label, value, tone, onPress }: { label: string; value: number; tone?: "danger"; onPress: () => void }) {
-  return (
-    <Pressable accessibilityRole="button" accessibilityLabel={`${label}: ${value}`} onPress={onPress} style={styles.stat}>
-      <Text style={[styles.statValue, tone === "danger" && { color: colors.danger }]}>{value}</Text>
-      <Text style={styles.statLabel}>{label}</Text>
-    </Pressable>
+          <Section title="School features">
+            {(frame?.features ?? []).map((feature) =>
+              FEATURE_HREF[feature.key] ? (
+                <Row key={feature.key} title={feature.name} lines={[feature.description]} href={FEATURE_HREF[feature.key]} />
+              ) : null,
+            )}
+            {data.settings ? <Row title="Settings" lines={["The school's profile, academic calendar and invoices."]} href="/settings" /> : null}
+            {frame?.isMonitor ? <Row title="Deleted" lines={["Deleted students, staff and discipline records, with Restore."]} href="/deleted" /> : null}
+            {frame && !frame.isMonitor ? <Row title="Help" lines={["Write to Prime Systems Hub's support team."]} href="/support" /> : null}
+          </Section>
+
+          <Section title="School summary">
+            <Downloads area={area} pdf="export?format=pdf" excel="export" />
+          </Section>
+
+          <Inline>
+            {me?.user.isSystemMonitor ? <Button label="All schools" variant="secondary" onPress={() => router.push("/system")} /> : null}
+            <Button label="Account" variant="secondary" onPress={() => router.push("/account")} />
+          </Inline>
+        </>
+      )}
+    </ViewScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  content: { padding: space.lg, gap: space.lg },
   hello: { fontSize: 22, fontWeight: "700", color: colors.text },
-  stats: { flexDirection: "row", gap: space.sm },
-  stat: {
-    flex: 1,
-    backgroundColor: colors.surface,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: space.md,
-    alignItems: "center",
-  },
-  statValue: { fontSize: 26, fontWeight: "700", color: colors.text },
-  statLabel: { fontSize: 13, color: colors.muted, textAlign: "center" },
-  cardTitle: { fontSize: 16, fontWeight: "600", color: colors.text },
-  row: { paddingVertical: space.sm, borderTopWidth: 1, borderTopColor: colors.border },
-  rowName: { fontSize: 15, color: colors.text, fontWeight: "500" },
-  late: { fontSize: 13, color: colors.danger },
+  muted: { fontSize: 14, color: colors.muted },
 });
