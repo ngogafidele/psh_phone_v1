@@ -1,0 +1,2376 @@
+// Prime School Hub — Prisma schema
+//
+// Isolation model: every school-owned entity carries `schoolId`, and every
+// cross-entity relation between school-owned rows is a COMPOSITE foreign key
+// on (id, schoolId). That makes "a student cannot be enrolled in another
+// school's class" and "a discipline record cannot reference another school's
+// violation" impossible at the database level, not merely discouraged in
+// application code. The `@@unique([id, schoolId])` entries exist solely to
+// give those composite foreign keys a target to reference.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../lib/generated/prisma"
+  // Emit explicit .ts extensions on the generated client's internal imports so
+  // plain `node` (which strips types but will not guess extensions) can load it
+  // for the seed script. Turbopack and tsc are both happy with them too.
+  importFileExtension = "ts"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+/// Global, cross-school role. Per-school roles live on SchoolMembership.
+enum SystemRole {
+  SYSTEM_MONITOR
+  USER
+}
+
+/// Role a user holds within one school. Finer-grained permissions can be
+/// layered on later without touching the membership relation itself.
+enum SchoolRole {
+  SCHOOL_ADMIN
+  STAFF
+}
+
+/// Why an account link was issued: a new account's first sign-in, or a
+/// password reset. Only the wording differs; both set a password.
+enum AccountLinkPurpose {
+  SETUP
+  RESET
+}
+
+/// An account-link email's outcome. SENT means Resend accepted it, not that it
+/// arrived: delivery is not tracked yet (no webhooks).
+enum EmailStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+/// The top classification of a school. It decides which levels the school's
+/// classes and subjects can be at (lib/academic-levels.ts).
+enum SchoolCategory {
+  GENERAL_EDUCATION
+  TVET
+}
+
+/// Which of primary and secondary a General Education school runs. Null for a
+/// TVET school, and for a General Education school that runs only nursery.
+enum SchoolType {
+  PRIMARY
+  SECONDARY
+  PRIMARY_AND_SECONDARY
+}
+
+enum ResidencyType {
+  DAY
+  BOARDING
+  DAY_AND_BOARDING
+}
+
+enum SchoolSection {
+  NURSERY
+  PRIMARY
+  SECONDARY
+}
+
+enum Gender {
+  MALE
+  FEMALE
+}
+
+enum StudentStatus {
+  ACTIVE
+  INACTIVE
+  GRADUATED
+  TRANSFERRED
+  /// Set only by a discipline decision that expels (2026-11-28), and taken
+  /// back only by deleting that decision; never chosen on the student form.
+  EXPELLED
+}
+
+/// How often a system cost is paid: once, every month, or every year.
+enum CostFrequency {
+  ONE_TIME
+  MONTHLY
+  YEARLY
+}
+
+/// What a system cost, payment or budget line is for (2026-11-16). Budgets
+/// are compared with actual figures category by category. Entries made before
+/// categories existed are OTHER.
+enum FinanceCategory {
+  HOSTING
+  SMS
+  SALARIES
+  MARKETING
+  TRANSPORT
+  EQUIPMENT
+  SUBSCRIPTIONS
+  OTHER
+}
+
+/// Whether a budget line plans money going out or coming in.
+enum BudgetLineKind {
+  COST
+  REVENUE
+}
+
+/// What happened to a budget line, in its history.
+enum BudgetChangeAction {
+  CREATED
+  UPDATED
+  REMOVED
+}
+
+/// What a test on a mark sheet counts towards: the term's continuous
+/// assessment (any number of CATs), or its one end-of-term exam.
+enum AssessmentKind {
+  CAT
+  EXAM
+  /// TVET (2026-12-09): the three kinds of assessment on a TVET sheet.
+  FORMATIVE
+  INTEGRATED
+  COMPREHENSIVE
+}
+
+/// How a mark sheet is marked (2026-12-09), fixed when the sheet is opened
+/// (its first test): CATs and an exam, or TVET's Formative, Integrated and
+/// Comprehensive assessments. A TVET school's new sheets are TVET; sheets
+/// opened before keep their scheme, so their marks still compute.
+enum MarkScheme {
+  CAT_EXAM
+  TVET
+}
+
+/// A TVET level's end-of-year deliberation (2026-12-09), chosen on the
+/// Remarks page in place of PromotionDecision.
+enum TvetDeliberation {
+  PROMOTED_FIRST_SITTING
+  REASSESSMENT_REQUIRED
+  ADVISED_TO_REPEAT
+  DISMISSED
+  PROMOTED_AFTER_REASSESSMENT
+}
+
+/// The three kinds of TVET module RTB's curricula use (2026-12-09). The
+/// kind sets a module's pass line in Stage 2 (Complementary and General 50%,
+/// Specific 70% by default) and groups modules on the level page.
+enum ModuleKind {
+  /// Complementary modules (CCM), shared by every trade at a level.
+  COMPLEMENTARY
+  GENERAL
+  SPECIFIC
+}
+
+enum ViolationCategory {
+  ATTENDANCE
+  UNIFORM
+  ACADEMIC
+  BEHAVIOR
+  PROPERTY
+  OTHER
+}
+
+// ---------------------------------------------------------------------------
+// Identity
+// ---------------------------------------------------------------------------
+
+model User {
+  id                 String     @id @default(cuid())
+  /// Optional since 2026-10-20: a new account needs an email or a phone, to
+  /// send its links to (CHECK User_contact_check). An account with no
+  /// username still signs in with its email, as every account before then did.
+  email              String?    @unique
+  /// Chosen by the holder on their setup link, and from then on their only
+  /// sign-in name. Lower-case letters, digits, dot and underscore, 3-30
+  /// (CHECK User_username_check), so it is case-insensitive by construction
+  /// and can never look like an email. Null on accounts made before usernames.
+  username           String?    @unique
+  /// A Rwandan mobile in international form (+2507XXXXXXXX, CHECK
+  /// User_phone_check), for sending links by SMS. Not unique: a family or a
+  /// school may share a number.
+  phone              String?
+  name               String
+  passwordHash       String
+  systemRole         SystemRole @default(USER)
+  isActive           Boolean    @default(true)
+  /// Set when an account is created with a temporary password. Every signed-in
+  /// route sends the user to /change-password until they clear it.
+  mustChangePassword Boolean    @default(false)
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
+
+  memberships        SchoolMembership[]
+  recordedDiscipline DisciplineRecord[] @relation("DisciplineRecordedBy")
+
+  staffProfiles               StaffMember[]              @relation("StaffAccount")
+  recordedStaffAttendance     StaffAttendanceRecord[]    @relation("StaffAttendanceRecordedBy")
+  requestedStaffLeave         StaffLeaveRequest[]        @relation("StaffLeaveRequestedBy")
+  decidedStaffLeave           StaffLeaveRequest[]        @relation("StaffLeaveDecidedBy")
+  requestedSms                SmsMessage[]               @relation("SmsRequestedBy")
+  requestedSmsBroadcasts      SmsBroadcast[]             @relation("SmsBroadcastRequestedBy")
+  requestedSmsCredit          SmsCreditRequest[]         @relation("SmsCreditRequestedBy")
+  decidedSmsCredit            SmsCreditRequest[]         @relation("SmsCreditDecidedBy")
+  grantedPermissions          StudentPermission[]        @relation("StudentPermissionGrantedBy")
+  confirmedReturns            StudentPermission[]        @relation("StudentPermissionReturnRecordedBy")
+  changedFeatureSettings      SchoolFeatureSetting[]     @relation("SchoolFeatureSettingChangedBy")
+  changedDisciplineSettings   DisciplineSetting[]        @relation("DisciplineSettingChangedBy")
+  decidedDisciplineDecisions  DisciplineDecision[]       @relation("DisciplineDecisionDecidedBy")
+  deletedDisciplineDecisions  DisciplineDecision[]       @relation("DisciplineDecisionDeletedBy")
+  accountLinks                AccountLink[]              @relation("AccountLinkUser")
+  issuedAccountLinks          AccountLink[]              @relation("AccountLinkIssuedBy")
+  requestedLinkEmails         AccountLinkEmail[]         @relation("AccountLinkEmailRequestedBy")
+  deletedStudents             Student[]                  @relation("StudentDeletedBy")
+  deletedStaffMembers         StaffMember[]              @relation("StaffMemberDeletedBy")
+  studiesManagersSet          StaffMember[]              @relation("StaffStudiesManagerSetBy")
+  disciplineManagersSet       StaffMember[]              @relation("StaffDisciplineManagerSetBy")
+  deletedDiscipline           DisciplineRecord[]         @relation("DisciplineRecordDeletedBy")
+  disciplineEdits             DisciplineRecordEdit[]     @relation("DisciplineRecordEditedBy")
+  recordedClassDeductions     DisciplineClassDeduction[] @relation("DisciplineClassDeductionRecordedBy")
+  assignedSubjectTeachers     SubjectTeacher[]           @relation("SubjectTeacherAssignedBy")
+  openedMarkSheets            MarkSheet[]                @relation("MarkSheetCreatedBy")
+  createdAssessments          Assessment[]               @relation("AssessmentCreatedBy")
+  recordedMarks               Mark[]                     @relation("MarkRecordedBy")
+  updatedMarks                Mark[]                     @relation("MarkUpdatedBy")
+  termReportNotes             TermReportNote[]           @relation("TermReportNoteUpdatedBy")
+  yearReportNotes             YearReportNote[]           @relation("YearReportNoteUpdatedBy")
+  createdSystemCosts          SystemCost[]               @relation("SystemCostCreatedBy")
+  updatedSystemCosts          SystemCost[]               @relation("SystemCostUpdatedBy")
+  removedSystemCosts          SystemCost[]               @relation("SystemCostDeletedBy")
+  createdSystemRevenue        SystemRevenue[]            @relation("SystemRevenueCreatedBy")
+  updatedSystemRevenue        SystemRevenue[]            @relation("SystemRevenueUpdatedBy")
+  removedSystemRevenue        SystemRevenue[]            @relation("SystemRevenueDeletedBy")
+  createdBudgetLines          SystemBudgetLine[]         @relation("SystemBudgetLineCreatedBy")
+  updatedBudgetLines          SystemBudgetLine[]         @relation("SystemBudgetLineUpdatedBy")
+  removedBudgetLines          SystemBudgetLine[]         @relation("SystemBudgetLineDeletedBy")
+  budgetLineChanges           SystemBudgetLineChange[]   @relation("SystemBudgetLineChangedBy")
+  createdInvoices             SystemInvoice[]            @relation("SystemInvoiceCreatedBy")
+  updatedInvoices             SystemInvoice[]            @relation("SystemInvoiceUpdatedBy")
+  removedInvoices             SystemInvoice[]            @relation("SystemInvoiceDeletedBy")
+  invoicesMarkedPaid          SystemInvoice[]            @relation("SystemInvoicePaidMarkedBy")
+  invoiceChanges              SystemInvoiceChange[]      @relation("SystemInvoiceChangedBy")
+  switchedSmsProvider         SmsProviderSetting[]       @relation("SmsProviderSettingChangedBy")
+  updatedSchools              School[]                   @relation("SchoolUpdatedBy")
+  createdAcademicYears        AcademicYear[]             @relation("AcademicYearCreatedBy")
+  updatedTermDates            Term[]                     @relation("TermDatesUpdatedBy")
+  updatedBellSchedules        BellSchedule[]             @relation("BellScheduleUpdatedBy")
+  createdTimetableEntries     TimetableEntry[]           @relation("TimetableEntryCreatedBy")
+  updatedTimetableEntries     TimetableEntry[]           @relation("TimetableEntryUpdatedBy")
+  moduleReassessmentsRecorded ModuleReassessment[]       @relation("ModuleReassessmentRecordedBy")
+  moduleReassessmentsUpdated  ModuleReassessment[]       @relation("ModuleReassessmentUpdatedBy")
+  tvetPassLinesUpdated        TvetPassLine[]             @relation("TvetPassLineUpdatedBy")
+  supportChats                SupportChat[]              @relation("SupportChatUser")
+  supportChatsDone            SupportChat[]              @relation("SupportChatDoneBy")
+  supportMessages             SupportMessage[]           @relation("SupportMessageSender")
+
+  @@index([systemRole])
+}
+
+model School {
+  id           String         @id @default(cuid())
+  name         String
+  slug         String         @unique
+  /// General Education or TVET. A CHECK (School_classification_check) keeps
+  /// the three fields below consistent with it: a TVET school has no type and
+  /// no nursery; a General Education school runs at least one section.
+  category     SchoolCategory @default(GENERAL_EDUCATION)
+  type         SchoolType?
+  /// General Education only: whether the school runs Nursery 1-3.
+  hasNursery   Boolean        @default(false)
+  residency    ResidencyType
+  location     String
+  /// Cloudinary public ID of the school's logo, in school_management/<slug>.
+  /// Null when there is none; the school's initials are shown instead.
+  logoPublicId String?
+  isActive     Boolean        @default(true)
+
+  /// Contact details the school chooses to give, all optional (Settings,
+  /// 2026-11-09), printed under the location on report cards. Kept as the
+  /// school writes them: a phone may be a landline, and "P.O. Box 123 Kigali"
+  /// has no fixed shape. CHECKs keep each non-blank and short.
+  phone         String?
+  email         String?
+  postalAddress String?
+  /// Who last changed the name, location or contact details from Settings.
+  /// Null until someone does.
+  updatedById   String?
+  updatedBy     User?   @relation("SchoolUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+
+  /// Leading segment of generated student numbers: "KHA" in KHA20260001.
+  /// Stored rather than derived because initials are ambiguous — this school
+  /// is KHA, not the KH that first-letters-of-two-words would give, and only
+  /// the school knows which it wants.
+  studentNumberPrefix String
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  memberships               SchoolMembership[]
+  academicYears             AcademicYear[]
+  terms                     Term[]
+  classes                   PhysicalClass[]
+  students                  Student[]
+  violations                Violation[]
+  enrollments               StudentClassEnrollment[]
+  disciplineRecords         DisciplineRecord[]
+  disciplineEdits           DisciplineRecordEdit[]
+  disciplineClassDeductions DisciplineClassDeduction[]
+
+  staff                   StaffMember[]
+  subjects                Subject[]
+  trades                  Trade[]
+  staffAssignments        StaffAssignment[]
+  subjectTeachers         SubjectTeacher[]
+  markSheets              MarkSheet[]
+  assessments             Assessment[]
+  marks                   Mark[]
+  termReportNotes         TermReportNote[]
+  yearReportNotes         YearReportNote[]
+  staffAttendance         StaffAttendanceRecord[]
+  staffLeave              StaffLeaveRequest[]
+  smsMessages             SmsMessage[]
+  smsBroadcasts           SmsBroadcast[]
+  smsCredit               SmsCreditRequest[]
+  permissions             StudentPermission[]
+  featureSettings         SchoolFeatureSetting[]
+  disciplineSetting       DisciplineSetting?
+  disciplineDecisionTypes DisciplineDecisionType[]
+  disciplineDecisions     DisciplineDecision[]
+  /// What the school has paid Prime Systems Hub, where recorded (finances).
+  payments                SystemRevenue[]
+  /// Revenue expected from the school in a budget, and its history.
+  budgetLines             SystemBudgetLine[]
+  budgetLineChanges       SystemBudgetLineChange[]
+  /// What Prime Systems Hub has invoiced the school.
+  invoices                SystemInvoice[]
+  bellSchedules           BellSchedule[]
+  bellScheduleDays        BellScheduleDay[]
+  bellScheduleBreaks      BellScheduleBreak[]
+  timetableEntries        TimetableEntry[]
+  moduleReassessments     ModuleReassessment[]
+  tvetPassLines           TvetPassLine[]
+  /// Its users' chats with the System Monitors.
+  supportChats            SupportChat[]
+  supportMessages         SupportMessage[]
+  supportImages           SupportImage[]
+
+  @@index([isActive])
+}
+
+/// A System Monitor's choice to switch one feature on or off for one school.
+///
+/// No row means on, so a new school and a newly built feature need nothing
+/// written. `feature` is a key from `lib/features.ts`, kept as text rather than
+/// an enum so adding a feature needs no migration; the action checks it.
+/// Switching off hides and refuses the feature for the school's users; it
+/// never deletes the feature's data.
+model SchoolFeatureSetting {
+  id       String  @id @default(cuid())
+  schoolId String
+  feature  String
+  enabled  Boolean
+
+  /// Required audit field: the monitor who last switched it, and when.
+  changedById String
+  changedAt   DateTime @default(now())
+
+  school    School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  changedBy User   @relation("SchoolFeatureSettingChangedBy", fields: [changedById], references: [id], onDelete: Restrict)
+
+  @@unique([schoolId, feature])
+  @@index([changedById])
+}
+
+// ---------------------------------------------------------------------------
+// System finances (2026-10-26): Prime Systems Hub's own costs and revenue,
+// seen by System Monitors only. Not school-owned. Grouped into the school
+// year's three four-month periods (Sep-Dec, Jan-Apr, May-Aug) and per school
+// year by lib/finance.ts; nothing grouped is stored.
+// ---------------------------------------------------------------------------
+
+/// A cost of running the system, in whole Rwandan francs (CHECK > 0).
+///
+/// ONE_TIME counts in the month of `startDate`, the day it was paid, and has
+/// no `endDate` (CHECK). MONTHLY counts `amount` in every month from
+/// `startDate`'s to `endDate`'s; YEARLY counts a twelfth of it in each of
+/// those months (decided 2026-10-26: spread, not lumped where paid). Without
+/// an `endDate` a recurring cost runs on, counted up to the current month.
+/// Removed softly: `deletedAt` and `deletedById` together (CHECK).
+model SystemCost {
+  id        String          @id @default(cuid())
+  name      String
+  amount    Int
+  frequency CostFrequency
+  /// UTC midnight, as every date here.
+  startDate DateTime
+  endDate   DateTime?
+  notes     String?
+  /// What it is for; budgets compare by it. OTHER for costs made before categories.
+  category  FinanceCategory @default(OTHER)
+
+  createdById String
+  updatedById String
+  deletedAt   DateTime?
+  deletedById String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  createdBy User  @relation("SystemCostCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy User  @relation("SystemCostUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+  deletedBy User? @relation("SystemCostDeletedBy", fields: [deletedById], references: [id], onDelete: Restrict)
+
+  @@index([deletedAt])
+}
+
+/// Money received, in whole Rwandan francs (CHECK > 0), counted in the month
+/// of `receivedOn`. Optionally from one school (asked 2026-10-26), so revenue
+/// per school can be shown later. Removed softly, as costs are.
+model SystemRevenue {
+  id          String          @id @default(cuid())
+  amount      Int
+  receivedOn  DateTime
+  description String
+  /// The school that paid, if any. SET NULL: the payment stays if the school goes.
+  schoolId    String?
+  /// What it is for; budgets compare by it. OTHER for payments made before categories.
+  category    FinanceCategory @default(OTHER)
+
+  createdById String
+  updatedById String
+  deletedAt   DateTime?
+  deletedById String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  school    School? @relation(fields: [schoolId], references: [id], onDelete: SetNull)
+  createdBy User    @relation("SystemRevenueCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy User    @relation("SystemRevenueUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+  deletedBy User?   @relation("SystemRevenueDeletedBy", fields: [deletedById], references: [id], onDelete: Restrict)
+
+  @@index([deletedAt])
+  @@index([schoolId])
+}
+
+/// One planned amount in the budget of one four-month period (2026-11-16):
+/// a cost or expected revenue, in a category, in whole Rwandan francs (CHECK
+/// > 0). The period is the school year starting in September of `startYear`
+/// and its `part` (1 Sep-Dec, 2 Jan-Apr, 3 May-Aug, CHECK), as lib/finance.ts
+/// groups actual figures. A budget is just its period's lines; actual figures
+/// are never stored here. Revenue may name the school expected to pay (CHECK:
+/// revenue only). Always editable, past periods included (the user's choice);
+/// every change is kept in SystemBudgetLineChange. Removed softly.
+model SystemBudgetLine {
+  id          String          @id @default(cuid())
+  startYear   Int
+  part        Int
+  kind        BudgetLineKind
+  category    FinanceCategory
+  /// Optional words beside the category, e.g. "Contabo VPS".
+  description String?
+  amount      Int
+  /// SET NULL: the line stays if the school goes.
+  schoolId    String?
+
+  createdById String
+  updatedById String
+  deletedAt   DateTime?
+  deletedById String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  school    School?                  @relation(fields: [schoolId], references: [id], onDelete: SetNull)
+  createdBy User                     @relation("SystemBudgetLineCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy User                     @relation("SystemBudgetLineUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+  deletedBy User?                    @relation("SystemBudgetLineDeletedBy", fields: [deletedById], references: [id], onDelete: Restrict)
+  changes   SystemBudgetLineChange[]
+
+  @@index([startYear, part, deletedAt])
+}
+
+/// A budget line as it stood after each change: created, updated or removed,
+/// by whom and when. Written in the same statement as the change. Kept for
+/// good (Restrict to the line, which is only ever removed softly).
+model SystemBudgetLineChange {
+  id          String             @id @default(cuid())
+  lineId      String
+  action      BudgetChangeAction
+  category    FinanceCategory
+  description String?
+  amount      Int
+  schoolId    String?
+  changedById String
+  changedAt   DateTime           @default(now())
+
+  line      SystemBudgetLine @relation(fields: [lineId], references: [id], onDelete: Restrict)
+  school    School?          @relation(fields: [schoolId], references: [id], onDelete: SetNull)
+  changedBy User             @relation("SystemBudgetLineChangedBy", fields: [changedById], references: [id], onDelete: Restrict)
+
+  @@index([lineId, changedAt])
+}
+
+/// An invoice Prime Systems Hub gives a school (2026-12-02): typed lines,
+/// a number, issue and due dates, and whether it was paid. Decided with the
+/// user: amounts are typed each time (no stored fees), "paid" is a status
+/// only (revenue is still recorded by hand), and it stays editable, every
+/// change kept in SystemInvoiceChange. The total and Unpaid/Overdue/Paid are
+/// derived (lib/invoices.ts), never stored. Removed softly; a number is never
+/// reused.
+///
+/// The school is CASCADE only because schools are never deleted by the app,
+/// only by seeds and verify scripts cleaning up after themselves. The term is
+/// optional, so it carries its own copy of the school (`termSchoolId`, pinned
+/// to `schoolId` by CHECK), as StaffAssignment.subjectSchoolId does.
+model SystemInvoice {
+  id             String    @id @default(cuid())
+  schoolId       String
+  /// The calendar year of the first issue date, and the number within it:
+  /// INV-2026-0001 (formatInvoiceNumber). Assigned under an advisory lock.
+  year           Int
+  sequence       Int
+  termId         String?
+  termSchoolId   String?
+  /// UTC midnight, as every date here.
+  issuedOn       DateTime
+  dueOn          DateTime
+  notes          String?
+  /// Set together: when the school paid, and who said so.
+  paidOn         DateTime?
+  paidMarkedById String?
+
+  createdById String
+  updatedById String
+  deletedAt   DateTime?
+  deletedById String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  school       School                @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  term         Term?                 @relation(fields: [termId, termSchoolId], references: [id, schoolId], onDelete: SetNull)
+  paidMarkedBy User?                 @relation("SystemInvoicePaidMarkedBy", fields: [paidMarkedById], references: [id], onDelete: Restrict)
+  createdBy    User                  @relation("SystemInvoiceCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy    User                  @relation("SystemInvoiceUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+  deletedBy    User?                 @relation("SystemInvoiceDeletedBy", fields: [deletedById], references: [id], onDelete: Restrict)
+  lines        SystemInvoiceLine[]
+  changes      SystemInvoiceChange[]
+
+  @@unique([year, sequence])
+  @@index([schoolId, deletedAt])
+  @@index([deletedAt, issuedOn])
+}
+
+/// One line of an invoice, in the order typed. Replaced whole when the
+/// invoice is edited (the change history keeps the old ones).
+model SystemInvoiceLine {
+  id          String @id @default(cuid())
+  invoiceId   String
+  position    Int
+  description String
+  quantity    Int
+  /// Whole francs; 0 allowed for something included at no charge.
+  unitPrice   Int
+
+  invoice SystemInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@unique([invoiceId, position])
+}
+
+/// What happened to an invoice, in its history.
+enum InvoiceChangeAction {
+  CREATED
+  UPDATED
+  PAID
+  UNPAID
+  REMOVED
+}
+
+/// An invoice as it stood after each change (`snapshot`, an InvoiceSnapshot
+/// from lib/invoices.ts: school, term, dates, notes, lines, total, paid),
+/// by whom and when. Written in the same transaction as the change.
+model SystemInvoiceChange {
+  id          String              @id @default(cuid())
+  invoiceId   String
+  action      InvoiceChangeAction
+  snapshot    Json
+  changedById String
+  changedAt   DateTime            @default(now())
+
+  invoice   SystemInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  changedBy User          @relation("SystemInvoiceChangedBy", fields: [changedById], references: [id], onDelete: Restrict)
+
+  @@index([invoiceId, changedAt])
+}
+
+/// Join table that grants a user access to exactly one school. Authorization
+/// helpers resolve a user's accessible schools through this table only.
+model SchoolMembership {
+  id        String     @id @default(cuid())
+  userId    String
+  schoolId  String
+  role      SchoolRole
+  isActive  Boolean    @default(true)
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, schoolId])
+  @@index([schoolId])
+  @@index([userId])
+}
+
+/// A one-time link that lets an account's holder set their password: on a new
+/// account (SETUP) or after a reset (RESET). Valid for 72 hours, once.
+///
+/// The link itself is never stored readably. `tokenHash` (SHA-256) is what an
+/// opened link is checked against. `tokenEncrypted` is an AES-256-GCM copy
+/// under SETUP_LINK_KEY, kept only so a System Monitor can view and copy a link
+/// until it is used; a CHECK empties it once the link is used or revoked, so a
+/// spent link cannot be read back. Losing the key costs only that view: issued
+/// links still work through the hash.
+///
+/// Rows are kept, not deleted, as the record of who issued a link and when it
+/// was used. Issuing a new link revokes the open one in the same transaction;
+/// a partial unique index (in the migration) allows one open link per account.
+model AccountLink {
+  id      String             @id @default(cuid())
+  userId  String
+  purpose AccountLinkPurpose
+
+  tokenHash      String  @unique
+  tokenEncrypted String?
+
+  expiresAt DateTime
+  usedAt    DateTime?
+  revokedAt DateTime?
+
+  /// Required audit field: who issued the link.
+  issuedById String
+  createdAt  DateTime @default(now())
+
+  user     User               @relation("AccountLinkUser", fields: [userId], references: [id], onDelete: Cascade)
+  issuedBy User               @relation("AccountLinkIssuedBy", fields: [issuedById], references: [id], onDelete: Restrict)
+  emails   AccountLinkEmail[]
+  sms      SmsMessage[]
+
+  @@index([userId])
+  @@index([issuedById])
+}
+
+/// One email of an account link: an outbox row, written PENDING before the
+/// send and settled after, like SmsMessage, so a send that dies midway still
+/// leaves a trace. A link can have several ("Email again").
+///
+/// The body is deliberately not stored: it carries the link, which must never
+/// sit in the database readably. The address and subject are snapshotted.
+model AccountLinkEmail {
+  id                String      @id @default(cuid())
+  accountLinkId     String
+  toEmail           String
+  subject           String
+  status            EmailStatus @default(PENDING)
+  /// Resend's id for the email, once accepted.
+  providerMessageId String?
+  failureReason     String?
+
+  /// Required audit field: whose action sent it.
+  requestedById String
+
+  sentAt    DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  accountLink AccountLink @relation(fields: [accountLinkId], references: [id], onDelete: Cascade)
+  requestedBy User        @relation("AccountLinkEmailRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict)
+
+  @@index([accountLinkId])
+  @@index([requestedById])
+}
+
+// ---------------------------------------------------------------------------
+// Academic calendar
+// ---------------------------------------------------------------------------
+
+model AcademicYear {
+  id          String   @id @default(cuid())
+  schoolId    String
+  name        String
+  startDate   DateTime
+  endDate     DateTime
+  /// At most one per school (partial unique index AcademicYear_one_current),
+  /// and it is the year of the current term: both are set together by
+  /// `setCurrentTerm` (lib/academic-calendar.ts).
+  isCurrent   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  /// Who pressed "Create next academic year" (Settings, 2026-11-09). Null for
+  /// a year made with its school.
+  createdById String?
+  createdBy   User?    @relation("AcademicYearCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+
+  school      School                   @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  terms       Term[]
+  classes     PhysicalClass[]
+  enrollments StudentClassEnrollment[]
+
+  staffAssignments StaffAssignment[]
+  subjectTeachers  SubjectTeacher[]
+  bellSchedules    BellSchedule[]
+  tvetPassLines    TvetPassLine[]
+
+  @@unique([schoolId, name])
+  @@unique([id, schoolId])
+  @@index([schoolId])
+}
+
+model Term {
+  id               String   @id @default(cuid())
+  schoolId         String
+  academicYearId   String
+  name             String
+  /// 1, 2, 3 — ordering within the academic year.
+  sequence         Int
+  startDate        DateTime
+  endDate          DateTime
+  /// At most one per school (partial unique index Term_one_current), in the
+  /// current academic year.
+  isCurrent        Boolean  @default(false)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  /// Who last changed the dates in Settings (2026-11-09); null until someone
+  /// does. The dates may leave holidays between terms (CHECK Term_dates_check
+  /// keeps start <= end; order and no overlap are checked by `setTermDates`).
+  datesUpdatedById String?
+  datesUpdatedBy   User?    @relation("TermDatesUpdatedBy", fields: [datesUpdatedById], references: [id], onDelete: Restrict)
+
+  school              School               @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  academicYear        AcademicYear         @relation(fields: [academicYearId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  disciplineRecords   DisciplineRecord[]
+  disciplineDecisions DisciplineDecision[]
+  markSheets          MarkSheet[]
+  reportNotes         TermReportNote[]
+
+  staffAttendance StaffAttendanceRecord[]
+  invoices        SystemInvoice[]
+
+  @@unique([academicYearId, sequence])
+  @@unique([id, schoolId])
+  @@index([schoolId])
+  @@index([academicYearId])
+  @@index([schoolId, isCurrent])
+}
+
+// ---------------------------------------------------------------------------
+// Timetable
+// ---------------------------------------------------------------------------
+
+/// A section's bell schedule for one academic year (Timetable, 2026-12-06):
+/// its period length and teaching days. Its day plans are `BellScheduleDay`.
+/// One per school, year and section (unique index made NULLS NOT DISTINCT in
+/// the migration, since a TVET school's single schedule has no section).
+/// Times are minutes from midnight; a day's end is worked out, never stored
+/// (lib/bell-schedule.ts). Edited by the DOS, administrators and monitors.
+model BellSchedule {
+  id             String         @id @default(cuid())
+  schoolId       String
+  academicYearId String
+  /// Null for a TVET school, which keeps one schedule and has no sections.
+  section        SchoolSection?
+  /// Fixed for the section, every day (decided 2026-12-06). CHECK 15-120.
+  periodMinutes  Int            @default(50)
+  /// ISO weekdays, Monday 1 to Saturday 6; at least one (CHECK).
+  teachingDays   Int[]
+  createdAt      DateTime       @default(now())
+  /// Set by every save, which also makes a save conditional on what the
+  /// editor saw (`saveBellScheduleAction`).
+  updatedAt      DateTime       @default(now())
+  /// Required audit field: who last saved the schedule.
+  updatedById    String
+
+  school       School            @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  academicYear AcademicYear      @relation(fields: [academicYearId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  updatedBy    User              @relation("BellScheduleUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+  days         BellScheduleDay[]
+
+  @@unique([schoolId, academicYearId, section])
+  @@unique([id, schoolId])
+  @@index([academicYearId])
+  @@index([updatedById])
+}
+
+/// One day plan of a schedule: the usual day (`weekday` null), or a teaching
+/// day that runs differently (1-6). One of each per schedule (unique index
+/// made NULLS NOT DISTINCT in the migration). A save replaces them all.
+model BellScheduleDay {
+  id          String @id @default(cuid())
+  schoolId    String
+  scheduleId  String
+  /// Null for the usual day; otherwise the ISO weekday it applies to.
+  weekday     Int?
+  startMinute Int
+  periods     Int
+
+  school   School              @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  schedule BellSchedule        @relation(fields: [scheduleId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  breaks   BellScheduleBreak[]
+
+  @@unique([scheduleId, weekday])
+  @@unique([id, schoolId])
+  @@index([schoolId])
+}
+
+/// A break in a day plan, after a given period. One per period at most.
+/// That it falls between two periods (`afterPeriod` under the day's periods)
+/// is checked by the action, as a CHECK cannot read the day's row.
+model BellScheduleBreak {
+  id          String @id @default(cuid())
+  schoolId    String
+  dayId       String
+  name        String
+  afterPeriod Int
+  minutes     Int
+
+  school School          @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  day    BellScheduleDay @relation(fields: [dayId, schoolId], references: [id, schoolId], onDelete: Cascade)
+
+  @@unique([dayId, afterPeriod])
+  @@index([schoolId])
+}
+
+/// One lesson on a class's timetable (Timetable, stage 2, 2026-12-06): the
+/// subject, and optionally the teacher, a class has in one period of one
+/// weekday. One per class, weekday and period.
+///
+/// `startMinute`/`endMinute` are the period's times when it was placed, copied
+/// from the class's bell schedule and moved with it when the schedule changes
+/// (`saveBellScheduleAction`). They let the database refuse a teacher booked
+/// twice at once by clock time — exclusion constraint
+/// TimetableEntry_no_teacher_clash (btree_gist), same teacher, year and
+/// weekday, overlapping times — which works across sections whose periods do
+/// not line up. The class key carries the year (`academicYearId`) so the
+/// constraint compares within one year only.
+///
+/// The teacher is optional (a school may place a subject before choosing its
+/// teacher), so it has its own nullable copy of the school id,
+/// `staffSchoolId`, pinned to `schoolId` by a CHECK — the
+/// `StaffAssignment.subjectSchoolId` pattern. That the subject is at the
+/// class's level is checked by the action.
+model TimetableEntry {
+  id             String  @id @default(cuid())
+  schoolId       String
+  academicYearId String
+  classId        String
+  /// ISO weekday, Monday 1 to Saturday 6.
+  weekday        Int
+  /// The period's number on that day, from 1.
+  period         Int
+  startMinute    Int
+  endMinute      Int
+  subjectId      String
+  staffMemberId  String?
+  staffSchoolId  String?
+
+  createdAt   DateTime @default(now())
+  createdById String
+  /// Set by every change; an edit goes through only if it still finds the
+  /// value the editor saw.
+  updatedAt   DateTime @default(now())
+  updatedById String
+
+  school      School        @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  class       PhysicalClass @relation(fields: [classId, academicYearId, schoolId], references: [id, academicYearId, schoolId], onDelete: Cascade)
+  subject     Subject       @relation(fields: [subjectId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  staffMember StaffMember?  @relation(fields: [staffMemberId, staffSchoolId], references: [id, schoolId], onDelete: Cascade)
+  createdBy   User          @relation("TimetableEntryCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy   User          @relation("TimetableEntryUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+
+  @@unique([classId, weekday, period])
+  @@index([schoolId])
+  @@index([academicYearId])
+  @@index([subjectId])
+  @@index([staffMemberId])
+  @@index([createdById])
+  @@index([updatedById])
+}
+
+// ---------------------------------------------------------------------------
+// Students
+// ---------------------------------------------------------------------------
+
+model PhysicalClass {
+  id             String         @id @default(cuid())
+  schoolId       String
+  academicYearId String
+  /// Display name, e.g. "Senior 6 A".
+  name           String
+  /// Grade/level the class sits at, e.g. "Senior 6" or "Primary 6".
+  level          String
+  /// Set only when the school runs more than one section; null otherwise.
+  section        SchoolSection?
+  capacity       Int
+  /// A TVET level's trade, e.g. Level 4 Software Development (2026-12-09).
+  /// Optional: a TVET school may leave it empty, and other levels never have
+  /// one (CHECK PhysicalClass_trade_tvet_level). `tradeSchoolId` is a copy of
+  /// schoolId so the optional relation can be a composite key; CHECKs keep it
+  /// either absent or equal to schoolId (the StaffAssignment pattern).
+  tradeId        String?
+  tradeSchoolId  String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  school                    School                     @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  academicYear              AcademicYear               @relation(fields: [academicYearId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  trade                     Trade?                     @relation(fields: [tradeId, tradeSchoolId], references: [id, schoolId], onDelete: SetNull)
+  enrollments               StudentClassEnrollment[]
+  markSheets                MarkSheet[]
+  termReportNotes           TermReportNote[]
+  yearReportNotes           YearReportNote[]
+  disciplineClassDeductions DisciplineClassDeduction[]
+
+  staffAssignments    StaffAssignment[]
+  timetableEntries    TimetableEntry[]
+  moduleReassessments ModuleReassessment[]
+
+  @@unique([schoolId, academicYearId, name])
+  @@unique([id, schoolId])
+  /// Target of TimetableEntry's class key, which carries the class's year so
+  /// the teacher-clash constraint can compare lessons within one year.
+  @@unique([id, academicYearId, schoolId])
+  @@index([schoolId])
+  @@index([academicYearId])
+  @@index([tradeId])
+}
+
+model Student {
+  id            String        @id @default(cuid())
+  schoolId      String
+  /// Human-facing student ID, unique per school (not the primary key).
+  studentNumber String
+  /// The full name as one, surname first by convention ("Mugisha Jean Paul"),
+  /// so sorting by it sorts by surname. Not split: schools write names whole.
+  name          String
+  /// Required by the registration form, but a System Monitor's import may
+  /// leave both out, so the columns allow null. Shown as "—" when missing.
+  gender        Gender?
+  dateOfBirth   DateTime?
+  admissionDate DateTime
+  status        StudentStatus @default(ACTIVE)
+  email         String?
+  phone         String?
+
+  /// Parent 1 is the school's contact: guardian SMS and the call button use
+  /// `parent1Phone` only. Parent 2 is kept and shown, never texted.
+  parent1Name  String?
+  parent1Phone String?
+  parent2Name  String?
+  parent2Phone String?
+
+  /// Where the student lives, by Rwanda's administrative levels. Free text,
+  /// as the school writes it; not checked against an official list.
+  district String?
+  sector   String?
+  cell     String?
+  village  String?
+
+  /// Cloudinary public ID of the profile photo, under
+  /// school_management/<school slug>/students. Null when there is none.
+  photoPublicId String?
+
+  /// Soft deletion by a System Monitor (2026-10-22): the student is left out
+  /// of every list, count and lookup, and kept with everything they own until
+  /// restored. Both set or both null (CHECK Student_deleted_check). The
+  /// student number stays issued, so it is never given out again.
+  deletedAt   DateTime?
+  deletedById String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  school              School                   @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  deletedBy           User?                    @relation("StudentDeletedBy", fields: [deletedById], references: [id], onDelete: Restrict)
+  enrollments         StudentClassEnrollment[]
+  disciplineRecords   DisciplineRecord[]
+  disciplineDecisions DisciplineDecision[]
+  smsMessages         SmsMessage[]
+  permissions         StudentPermission[]
+  marks               Mark[]
+  termReportNotes     TermReportNote[]
+  yearReportNotes     YearReportNote[]
+  moduleReassessments ModuleReassessment[]
+
+  @@unique([schoolId, studentNumber])
+  @@unique([id, schoolId])
+  @@index([schoolId])
+  @@index([schoolId, status])
+  @@index([schoolId, name])
+}
+
+/// Places a student in a physical class for one academic year. History is kept:
+/// a transfer ends the old enrollment (isActive=false, endedAt set) rather than
+/// deleting it. A partial unique index added in the initial migration enforces
+/// at most one ACTIVE enrollment per student per academic year.
+model StudentClassEnrollment {
+  id             String    @id @default(cuid())
+  schoolId       String
+  studentId      String
+  classId        String
+  academicYearId String
+  isActive       Boolean   @default(true)
+  enrolledAt     DateTime  @default(now())
+  endedAt        DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  school       School        @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  student      Student       @relation(fields: [studentId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  class        PhysicalClass @relation(fields: [classId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  academicYear AcademicYear  @relation(fields: [academicYearId, schoolId], references: [id, schoolId], onDelete: Cascade)
+
+  @@unique([studentId, classId, academicYearId])
+  @@index([schoolId])
+  @@index([classId])
+  @@index([studentId])
+  @@index([academicYearId])
+  @@index([classId, isActive])
+}
+
+// ---------------------------------------------------------------------------
+// Discipline
+// ---------------------------------------------------------------------------
+
+/// A school's discipline settings (2026-11-28), one row per school. No row, or
+/// a null `redLine`, means the school has no red line.
+///
+/// The red line is the term score a student must not go under: below it, the
+/// school has to take a decision. Who is below is derived from the records on
+/// each read, never stored. Kept off `School` so a database not yet migrated
+/// breaks only Discipline, not every page that loads a school. CHECK
+/// `DisciplineSetting_redLine_range` (migration) keeps it within 1-39.
+model DisciplineSetting {
+  id       String @id @default(cuid())
+  schoolId String @unique
+  redLine  Int?
+
+  /// Required audit field: who last changed the settings, and when.
+  changedById String
+  changedAt   DateTime @default(now())
+
+  school    School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  changedBy User   @relation("DisciplineSettingChangedBy", fields: [changedById], references: [id], onDelete: Restrict)
+
+  @@index([changedById])
+}
+
+/// A decision a school can take for a student below its red line
+/// (2026-11-28): each school writes its own list, as it does violations.
+/// `expelsStudent` makes taking it set the student Expelled and end their
+/// class enrolment; `needsDates` asks the decider for a start and end date
+/// (a suspension). Retired (`isActive`), never deleted, once used: decisions
+/// hold it by RESTRICT.
+model DisciplineDecisionType {
+  id            String   @id @default(cuid())
+  schoolId      String
+  name          String
+  description   String?
+  expelsStudent Boolean  @default(false)
+  needsDates    Boolean  @default(false)
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  school          School               @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  decisions       DisciplineDecision[]
+  violations      Violation[]          @relation("ViolationDecision")
+  proposedRecords DisciplineRecord[]   @relation("RecordProposedDecision")
+
+  @@unique([schoolId, name])
+  @@unique([id, schoolId])
+  @@index([schoolId])
+}
+
+/// A decision taken for one student in one term, below the red line
+/// (2026-11-28). What applied at the moment is snapshotted: the student's
+/// points, the red line, and whether it expelled (the type may change later).
+/// A student needs a decision again only after losing more points than
+/// `pointsAtDecision` in the same term (lib/discipline.ts, decisionStanding).
+///
+/// Deleted softly by an administrator or monitor; deleting one that expelled
+/// gives the student back `statusBefore`, unless another standing decision
+/// expels them. CHECKs in the migration: points under the line, the line in
+/// range, dates both or neither and in order, the deleted pair, and
+/// `statusBefore` set exactly when it expelled.
+model DisciplineDecision {
+  id                       String         @id @default(cuid())
+  schoolId                 String
+  studentId                String
+  termId                   String
+  decisionTypeId           String
+  pointsAtDecision         Int
+  /// The red line when it was taken; null only for a decision taken for a
+  /// violation while the school had none (CHECK DisciplineDecision_points_check).
+  redLineAtDecision        Int?
+  expelledStudent          Boolean
+  statusBefore             StudentStatus?
+  startsOn                 DateTime?
+  endsOn                   DateTime?
+  notes                    String?
+  decidedById              String
+  decidedAt                DateTime       @default(now())
+  /// The violation this decision answers (2026-11-28), when it was taken for
+  /// one that came with a decision; null for a decision below the red line.
+  disciplineRecordId       String?
+  disciplineRecordSchoolId String?
+  deletedAt                DateTime?
+  deletedById              String?
+
+  school           School                 @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  student          Student                @relation(fields: [studentId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  term             Term                   @relation(fields: [termId, schoolId], references: [id, schoolId], onDelete: Restrict)
+  decisionType     DisciplineDecisionType @relation(fields: [decisionTypeId, schoolId], references: [id, schoolId], onDelete: Restrict)
+  disciplineRecord DisciplineRecord?      @relation(fields: [disciplineRecordId, disciplineRecordSchoolId], references: [id, schoolId], onDelete: Restrict)
+  decidedBy        User                   @relation("DisciplineDecisionDecidedBy", fields: [decidedById], references: [id], onDelete: Restrict)
+  deletedBy        User?                  @relation("DisciplineDecisionDeletedBy", fields: [deletedById], references: [id], onDelete: Restrict)
+  smsMessages      SmsMessage[]
+
+  @@unique([id, schoolId])
+  @@index([disciplineRecordId])
+  @@index([schoolId, termId])
+  @@index([studentId, termId])
+  @@index([decisionTypeId])
+  @@index([decidedById])
+  @@index([deletedById])
+}
+
+/// A school-configurable offence. `defaultDeduction` is what gets copied onto a
+/// DisciplineRecord at the moment of recording — editing it later never
+/// rewrites history.
+model Violation {
+  id                   String            @id @default(cuid())
+  schoolId             String
+  name                 String
+  category             ViolationCategory
+  defaultDeduction     Int
+  description          String?
+  isActive             Boolean           @default(true)
+  /// The school's decision this violation comes with (2026-11-28), on top of
+  /// its points: recording it proposes the decision, and an administrator or
+  /// monitor confirms it. Optional, so the relation carries its own copy of
+  /// the school, pinned to `schoolId` by CHECK (the StaffAssignment pattern).
+  decisionTypeId       String?
+  decisionTypeSchoolId String?
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
+
+  school            School                  @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  decisionType      DisciplineDecisionType? @relation("ViolationDecision", fields: [decisionTypeId, decisionTypeSchoolId], references: [id, schoolId], onDelete: Restrict)
+  disciplineRecords DisciplineRecord[]
+  editsFrom         DisciplineRecordEdit[]  @relation("DisciplineEditViolationBefore")
+  editsTo           DisciplineRecordEdit[]  @relation("DisciplineEditViolationAfter")
+
+  @@unique([schoolId, name])
+  @@unique([id, schoolId])
+  @@index([schoolId])
+  @@index([schoolId, isActive])
+  @@index([decisionTypeId])
+}
+
+/// Audit row. `pointsDeducted` is the deduction actually applied: the
+/// violation's configured deduction or less, down to 0, as the recorder chose
+/// (CHECK DisciplineRecord_pointsDeducted_nonnegative; the cap is the
+/// action's). `recordedById` is a required audit field and is protected from
+/// deletion (onDelete: Restrict). Since 2026-10-27 its recorder, an
+/// administrator or a System Monitor may edit the violation, date, points and
+/// notes while its term is current; every edit is kept as a
+/// DisciplineRecordEdit, and `recordedById` still names who recorded it.
+model DisciplineRecord {
+  id                           String    @id @default(cuid())
+  schoolId                     String
+  studentId                    String
+  violationId                  String
+  termId                       String
+  recordedById                 String
+  pointsDeducted               Int
+  occurredAt                   DateTime
+  notes                        String?
+  /// Soft deletion by a System Monitor (2026-10-22): a deleted record counts
+  /// towards no points and shows nowhere but the Deleted list, and can be
+  /// restored. Both set or both null (CHECK DisciplineRecord_deleted_check).
+  deletedAt                    DateTime?
+  deletedById                  String?
+  /// Set when the record was made with a whole class's (2026-11-12): the
+  /// DisciplineClassDeduction it belongs to. Optional, so the relation carries
+  /// its own copy of the school, pinned to `schoolId` by CHECK
+  /// DisciplineRecord_classDeduction_school_check — the
+  /// StaffAssignment.subjectSchoolId workaround. Both go null if the class is
+  /// deleted (reclassifying); the record then stands as an ordinary one.
+  classDeductionId             String?
+  classDeductionSchoolId       String?
+  /// The decision the record's violation came with when it was recorded
+  /// (2026-11-28), snapshotted like `pointsDeducted`, so changing the
+  /// violation later proposes nothing new for old records. Open until a
+  /// standing decision answers this record (`DisciplineDecision.disciplineRecordId`).
+  proposedDecisionTypeId       String?
+  proposedDecisionTypeSchoolId String?
+  createdAt                    DateTime  @default(now())
+  updatedAt                    DateTime  @updatedAt
+
+  school               School                    @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  classDeduction       DisciplineClassDeduction? @relation(fields: [classDeductionId, classDeductionSchoolId], references: [id, schoolId], onDelete: SetNull)
+  proposedDecisionType DisciplineDecisionType?   @relation("RecordProposedDecision", fields: [proposedDecisionTypeId, proposedDecisionTypeSchoolId], references: [id, schoolId], onDelete: Restrict)
+  decisions            DisciplineDecision[]
+  student              Student                   @relation(fields: [studentId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  violation            Violation                 @relation(fields: [violationId, schoolId], references: [id, schoolId], onDelete: Restrict)
+  term                 Term                      @relation(fields: [termId, schoolId], references: [id, schoolId], onDelete: Restrict)
+  recordedBy           User                      @relation("DisciplineRecordedBy", fields: [recordedById], references: [id], onDelete: Restrict)
+  deletedBy            User?                     @relation("DisciplineRecordDeletedBy", fields: [deletedById], references: [id], onDelete: Restrict)
+  smsMessages          SmsMessage[]
+  edits                DisciplineRecordEdit[]
+
+  // Gives SmsMessage a composite target, so a notification cannot be attached
+  // to another school's discipline record.
+  @@unique([id, schoolId])
+  @@index([schoolId])
+  @@index([studentId, termId])
+  @@index([termId])
+  @@index([violationId])
+  @@index([recordedById])
+  @@index([schoolId, termId])
+  @@index([classDeductionId])
+  @@index([proposedDecisionTypeId])
+}
+
+/// One violation recorded for a whole class at once (2026-11-12), by a school
+/// administrator or a System Monitor. It holds only what the records cannot:
+/// which class, who, and when. The violation, date and points are on each
+/// student's own DisciplineRecord, which stays an ordinary record (editable and
+/// deletable one by one), so nothing here is counted and nothing can drift.
+/// Undoing soft-deletes its records; the row is kept as the trace.
+model DisciplineClassDeduction {
+  id           String   @id @default(cuid())
+  schoolId     String
+  classId      String
+  recordedById String
+  createdAt    DateTime @default(now())
+
+  school     School             @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  class      PhysicalClass      @relation(fields: [classId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  recordedBy User               @relation("DisciplineClassDeductionRecordedBy", fields: [recordedById], references: [id], onDelete: Restrict)
+  records    DisciplineRecord[]
+
+  @@unique([id, schoolId])
+  @@index([schoolId])
+  @@index([classId])
+  @@index([recordedById])
+}
+
+/// One edit to a discipline record (2026-10-27): who made it, when, and each
+/// editable field before and after, so a school can always say what a record
+/// first said and who changed it. An edit never moves a record to another term
+/// (only records in the current term are edited, within its dates), so the
+/// term is not here. CHECK DisciplineRecordEdit_changed_check: something did
+/// change; CHECK _points_check: neither side below 0.
+///
+/// The violations are NoAction rather than Restrict: checked at the end of the
+/// statement, so a school's cascade can remove its violations and these rows
+/// together, while a violation with edits still cannot be deleted on its own.
+model DisciplineRecordEdit {
+  id                 String   @id @default(cuid())
+  schoolId           String
+  disciplineRecordId String
+  editedById         String
+  editedAt           DateTime @default(now())
+  violationIdBefore  String
+  violationIdAfter   String
+  occurredAtBefore   DateTime
+  occurredAtAfter    DateTime
+  pointsBefore       Int
+  pointsAfter        Int
+  notesBefore        String?
+  notesAfter         String?
+
+  school           School           @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  disciplineRecord DisciplineRecord @relation(fields: [disciplineRecordId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  editedBy         User             @relation("DisciplineRecordEditedBy", fields: [editedById], references: [id], onDelete: Restrict)
+  violationBefore  Violation        @relation("DisciplineEditViolationBefore", fields: [violationIdBefore, schoolId], references: [id, schoolId], onDelete: NoAction)
+  violationAfter   Violation        @relation("DisciplineEditViolationAfter", fields: [violationIdAfter, schoolId], references: [id, schoolId], onDelete: NoAction)
+
+  @@index([schoolId])
+  @@index([disciplineRecordId, editedAt])
+  @@index([editedById])
+}
+
+// ===========================================================================
+// Staff
+// ===========================================================================
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum StaffPosition {
+  HEAD_TEACHER
+  DEPUTY_HEAD
+  /// Director of Studies: leads teaching and learning; counts as teaching.
+  DOS
+  TEACHER
+  ADMINISTRATOR
+  BURSAR
+  LIBRARIAN
+  COUNSELLOR
+  /// Boarding staff caring for girls and boys respectively.
+  MATRON
+  PATRON
+  SUPPORT
+  OTHER
+}
+
+enum EmploymentType {
+  FULL_TIME
+  PART_TIME
+  CONTRACT
+  VOLUNTEER
+}
+
+enum StaffStatus {
+  ACTIVE
+  ON_LEAVE
+  SUSPENDED
+  RESIGNED
+  RETIRED
+}
+
+enum StaffAssignmentRole {
+  CLASS_TEACHER
+  SUBJECT_TEACHER
+  ASSISTANT
+}
+
+enum StaffAttendanceStatus {
+  PRESENT
+  LATE
+  ABSENT
+  EXCUSED
+  ON_LEAVE
+}
+
+enum LeaveType {
+  ANNUAL
+  SICK
+  MATERNITY
+  PATERNITY
+  COMPASSIONATE
+  STUDY
+  UNPAID
+  OTHER
+}
+
+enum LeaveStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+// ---------------------------------------------------------------------------
+// Staff
+// ---------------------------------------------------------------------------
+
+/// Deliberately StaffMember, not Staff: every other model here is singular, and
+/// `prisma.staff.findMany()` would read as though it returned one row.
+model StaffMember {
+  id       String @id @default(cuid())
+  schoolId String
+
+  /// Human-facing staff ID, unique per school. Mirrors Student.studentNumber.
+  staffNumber String
+  /// The full name as one, surname first by convention, as on Student.
+  name        String
+  gender      Gender
+
+  dateOfBirth DateTime?
+  email       String?
+  phone       String?
+
+  position       StaffPosition
+  /// The position's title typed in when it is Other, e.g. "Driver"
+  /// (2026-12-11). Only with OTHER, 1-60 characters (CHECK
+  /// StaffMember_positionOther_check); null shows plain "Other".
+  positionOther  String?
+  employmentType EmploymentType
+  status         StaffStatus    @default(ACTIVE)
+  /// Free text rather than an enum: departments vary far too much by school.
+  department     String?
+  qualification  String?
+
+  hireDate DateTime
+  endDate  DateTime?
+
+  /// Cloudinary public ID of the profile photo, under
+  /// school_management/<school slug>/staff. Null when there is none.
+  photoPublicId String?
+
+  /// NOTE 1 — optional link to a login account.
+  /// Nullable because most staff will not have one, and not every User is
+  /// staff (a System Monitor is not). The unique pair below allows many staff
+  /// rows with no account, since Postgres treats NULLs as distinct.
+  userId String?
+
+  /// Soft deletion by a System Monitor (2026-10-22), as on Student. Deleting
+  /// also ends the login's membership in this school and the teaching posts.
+  /// Both set or both null (CHECK StaffMember_deleted_check).
+  deletedAt   DateTime?
+  deletedById String?
+
+  /// Given full Studies management by an administrator or System Monitor
+  /// (2026-12-16): subjects, every subject's marks, remarks, report cards,
+  /// every Studies download and the timetables, as the DOS has by position.
+  /// Counts only while in post (lib/staff.ts `managesStudies`).
+  studiesManager        Boolean   @default(false)
+  /// Who last switched `studiesManager` on or off, and when. Both set or
+  /// both null (CHECK StaffMember_studiesManager_set_check).
+  studiesManagerSetAt   DateTime?
+  studiesManagerSetById String?
+
+  /// Given full Discipline management by an administrator or System Monitor
+  /// (2026-12-16): the violations list, the red line, decisions (expelling
+  /// included), a violation for a whole class, editing and deleting any
+  /// record, and the parent's text before it goes, as an administrator has.
+  /// Not the current term. Counts only while in post (lib/staff.ts
+  /// `managesDiscipline`).
+  disciplineManager        Boolean   @default(false)
+  /// Who last switched `disciplineManager` on or off, and when. Both set or
+  /// both null (CHECK StaffMember_disciplineManager_set_check).
+  disciplineManagerSetAt   DateTime?
+  disciplineManagerSetById String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  school              School                  @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  user                User?                   @relation("StaffAccount", fields: [userId], references: [id], onDelete: SetNull)
+  deletedBy           User?                   @relation("StaffMemberDeletedBy", fields: [deletedById], references: [id], onDelete: Restrict)
+  studiesManagerSetBy User?                   @relation("StaffStudiesManagerSetBy", fields: [studiesManagerSetById], references: [id], onDelete: Restrict)
+  disciplineManagerSetBy User?                @relation("StaffDisciplineManagerSetBy", fields: [disciplineManagerSetById], references: [id], onDelete: Restrict)
+  assignments        StaffAssignment[]
+  attendance          StaffAttendanceRecord[]
+  leave               StaffLeaveRequest[]
+  subjectsTaught      SubjectTeacher[]
+  lessons             TimetableEntry[]
+
+  @@unique([schoolId, staffNumber])
+  @@unique([schoolId, userId])
+  @@unique([id, schoolId])
+  @@index([schoolId])
+  @@index([schoolId, status])
+  @@index([schoolId, position])
+  @@index([schoolId, name])
+}
+
+/// A subject the school teaches at one level. School-owned so two schools can
+/// both have "Mathematics" without sharing a row.
+///
+/// Each level has its own subjects (decided 2026-10-25): "Mathematics" in
+/// Primary 1 and in Primary 2 are two rows, unrelated. `level` holds the same
+/// values as `PhysicalClass.level`; CHECK Subject_level_check keeps it to the
+/// level names in lib/academic-levels.ts, and the action also refuses a level
+/// the school does not offer.
+model Subject {
+  id             String         @id @default(cuid())
+  schoolId       String
+  level          String
+  name           String
+  /// Short code for tables and timetables, e.g. MATH.
+  code           String?
+  /// The most marks the subject is out of in one term at this level (CAT and
+  /// exam together), e.g. 100 for Mathematics and 40 for Creative Arts: its
+  /// weight on the report card (2026-10-26). CHECK Subject_maxMarks_range keeps
+  /// it to 1-1000. When marks are recorded, each must keep a copy of the
+  /// maximum it was given under, so changing this later cannot alter them.
+  maxMarks       Int
+  /// How many periods a week the subject should have at its level, for the
+  /// Timetable's "5 of 6 placed" (2026-12-06). Optional; CHECK 1-40.
+  periodsPerWeek Int?
+  /// Unused: the level says which section a subject belongs to.
+  section        SchoolSection?
+  isActive       Boolean        @default(true)
+
+  /// TVET only (2026-12-09), where a subject is called a module. A module
+  /// with a trade is that trade's; one without is shared by every trade at
+  /// its level, as complementary modules always are (CHECK
+  /// Subject_complementary_shared). The same copy-of-schoolId pattern as
+  /// PhysicalClass.tradeSchoolId.
+  tradeId       String?
+  tradeSchoolId String?
+  kind          ModuleKind?
+  /// RTB credits. A module's weight is credits x 10 (2026-12-09), so CHECK
+  /// Subject_credits_weight keeps maxMarks equal to credits * 10 when set.
+  credits       Int?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  school        School               @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  trade         Trade?               @relation(fields: [tradeId, tradeSchoolId], references: [id, schoolId], onDelete: SetNull)
+  assignments   StaffAssignment[]
+  teachers      SubjectTeacher[]
+  markSheets    MarkSheet[]
+  lessons       TimetableEntry[]
+  reassessments ModuleReassessment[]
+
+  /// A name is unique within a level and trade, where "no trade" counts as
+  /// one trade: the migration makes this index NULLS NOT DISTINCT, so two
+  /// shared modules (or two General Education subjects) still cannot share a
+  /// name. The index keeps its old name.
+  @@unique([schoolId, level, tradeId, name], map: "Subject_schoolId_level_name_key")
+  /// Codes: a partial unique index in the migration only,
+  /// "Subject_schoolId_level_code_key" on (schoolId, level, tradeId, code)
+  /// NULLS NOT DISTINCT WHERE code IS NOT NULL. Many subjects may have no
+  /// code; no two in a level and trade share one.
+  @@unique([id, schoolId])
+  @@index([schoolId])
+  @@index([schoolId, isActive])
+  @@index([tradeId])
+}
+
+/// A TVET school's trade, e.g. "Software Development" in the ICT and
+/// Multimedia sector (2026-12-09). The school's own list, optionally taken
+/// from RTB's curricula: `code` is RTB's trade code when known. Classes and
+/// modules at Levels 3-5 may name one. Switched off to keep it; deleted
+/// (2026-12-11, lib/trade-delete.ts) with its own modules, its levels kept
+/// without it; reclassifying a school away from TVET deletes them all.
+model Trade {
+  id       String  @id @default(cuid())
+  schoolId String
+  name     String
+  sector   String
+  code     String?
+  isActive Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  school   School           @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  classes  PhysicalClass[]
+  modules  Subject[]
+  /// Teachers of shared modules in this trade only.
+  teachers SubjectTeacher[]
+
+  @@unique([schoolId, name])
+  /// Codes are optional; Postgres treats NULLs as distinct.
+  @@unique([schoolId, code])
+  @@unique([id, schoolId])
+  @@index([schoolId])
+}
+
+/// The teacher of a subject at its level, for one academic year (decided
+/// 2026-10-25): one teacher for the whole level, not one per class — that is
+/// what StaffAssignment records. Chosen from the level's page when a subject
+/// is added or edited, and optional.
+///
+/// At TVET a module shared by several trades may have a teacher of its own in
+/// each (2026-12-15): `tradeId` names the trade. A row with no trade is the
+/// teacher wherever the trade has none of its own (`teacherForTrade`,
+/// lib/modules.ts), and the only kind General Education has.
+///
+/// Ended, never deleted, when the teacher changes or is taken off, so who
+/// taught a subject in an earlier year survives. A partial unique index (in
+/// the migration) allows one current teacher per subject, year and trade (no
+/// trade counting as one: NULLS NOT DISTINCT), and a
+/// CHECK ties `isActive` to `endedAt`. Every relation is composite on
+/// `(id, schoolId)`, so the subject, teacher and year are all this school's.
+model SubjectTeacher {
+  id             String  @id @default(cuid())
+  schoolId       String
+  subjectId      String
+  staffMemberId  String
+  academicYearId String
+  /// The copy-of-schoolId pattern (see StaffAssignment), pinned by CHECKs.
+  tradeId        String?
+  tradeSchoolId  String?
+
+  isActive     Boolean   @default(true)
+  assignedAt   DateTime  @default(now())
+  endedAt      DateTime?
+  /// Who chose this teacher.
+  assignedById String
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  school       School       @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  /// RESTRICT, like StaffAssignment.subject: reclassifying deletes these
+  /// first, counted in what it asks to confirm.
+  subject      Subject      @relation(fields: [subjectId, schoolId], references: [id, schoolId], onDelete: Restrict)
+  staffMember  StaffMember  @relation(fields: [staffMemberId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  academicYear AcademicYear @relation(fields: [academicYearId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  /// CASCADE, not SET NULL: without its trade the row would mean every trade.
+  trade        Trade?       @relation(fields: [tradeId, tradeSchoolId], references: [id, schoolId], onDelete: Cascade)
+  assignedBy   User         @relation("SubjectTeacherAssignedBy", fields: [assignedById], references: [id], onDelete: Restrict)
+
+  @@unique([id, schoolId])
+  @@index([schoolId])
+  @@index([subjectId, academicYearId])
+  @@index([staffMemberId])
+  @@index([tradeId])
+}
+
+// ---------------------------------------------------------------------------
+// Marks (Studies, 2026-10-26)
+// ---------------------------------------------------------------------------
+
+/// One class's marks in one subject for one term: the tests given and the
+/// weights they were given under.
+///
+/// Opened when its first test is added. `maxMarks` and `catPercent` are
+/// copied from the subject (and the school's split, 50/50 for now) at that
+/// moment, so editing the subject later never changes a term's results.
+/// Totals, percentages and positions are derived from the marks
+/// (`lib/marks.ts`), never stored. The subject must be at the class's level;
+/// the action checks that, as the database cannot.
+model MarkSheet {
+  id          String     @id @default(cuid())
+  schoolId    String
+  classId     String
+  subjectId   String
+  termId      String
+  /// What the subject is out of this term, CAT and exam together.
+  maxMarks    Int
+  /// The share of `maxMarks` the CATs carry; the exam carries the rest.
+  /// Unused on a TVET sheet, which averages its kinds.
+  catPercent  Int
+  /// Fixed once the sheet has a test: each test carries a copy and a
+  /// composite key onto (id, schoolId, scheme) with ON UPDATE RESTRICT.
+  scheme      MarkScheme @default(CAT_EXAM)
+  /// Who opened the sheet (added its first test).
+  createdById String
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  school      School        @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  /// CASCADE like enrolments: a class is only ever deleted by reclassifying,
+  /// which counts the marks and asks first.
+  class       PhysicalClass @relation(fields: [classId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  /// RESTRICT: subjects are switched off, not deleted; reclassifying deletes
+  /// sheets first, counted in what it asks to confirm.
+  subject     Subject       @relation(fields: [subjectId, schoolId], references: [id, schoolId], onDelete: Restrict)
+  term        Term          @relation(fields: [termId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  createdBy   User          @relation("MarkSheetCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  assessments Assessment[]
+
+  @@unique([classId, subjectId, termId])
+  @@unique([id, schoolId])
+  /// Target of Assessment's scheme key.
+  @@unique([id, schoolId, scheme])
+  @@index([schoolId])
+  @@index([classId, termId])
+  @@index([subjectId])
+}
+
+/// A test on a mark sheet: one of any number of CATs, or the term's exam (a
+/// partial unique index allows one per sheet). Its own maximum, chosen by the
+/// teacher; marks are scaled to the sheet's weights.
+model Assessment {
+  id          String         @id @default(cuid())
+  schoolId    String
+  sheetId     String
+  /// A copy of its sheet's scheme. The relation runs through it, and CHECK
+  /// Assessment_kind_fits_scheme allows only CAT/EXAM on a CAT_EXAM sheet and
+  /// FORMATIVE/INTEGRATED/COMPREHENSIVE on a TVET one.
+  scheme      MarkScheme     @default(CAT_EXAM)
+  kind        AssessmentKind
+  /// "CAT 1", "Exam", or what the teacher calls it; unique on the sheet.
+  title       String
+  maxScore    Int
+  createdById String
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  school    School    @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  sheet     MarkSheet @relation(fields: [sheetId, schoolId, scheme], references: [id, schoolId, scheme], onDelete: Cascade, onUpdate: Restrict)
+  createdBy User      @relation("AssessmentCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  marks     Mark[]
+
+  @@unique([sheetId, title])
+  @@unique([id, schoolId])
+  @@index([schoolId])
+  @@index([sheetId])
+}
+
+/// One student's score on one test. No row means not entered yet. The score
+/// is a whole number from 0 to the test's maximum: the action checks the top,
+/// a CHECK the bottom. Who entered it and who last changed it are kept.
+model Mark {
+  id           String @id @default(cuid())
+  schoolId     String
+  assessmentId String
+  studentId    String
+  score        Int
+  recordedById String
+  updatedById  String
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  school     School     @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  assessment Assessment @relation(fields: [assessmentId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  /// Students are deleted softly, so this only fires with the whole school.
+  student    Student    @relation(fields: [studentId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  recordedBy User       @relation("MarkRecordedBy", fields: [recordedById], references: [id], onDelete: Restrict)
+  updatedBy  User       @relation("MarkUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+
+  @@unique([assessmentId, studentId])
+  @@index([schoolId])
+  @@index([studentId])
+}
+
+/// The end-of-year decision on a report card (2026-11-04).
+enum PromotionDecision {
+  PROMOTED
+  NOT_PROMOTED
+}
+
+/// What a student's report card for one term says in words (2026-11-04): the
+/// class teacher's remark and the head teacher's comment. Either may be left
+/// out; the card then keeps a ruled space to write it by hand. One per
+/// student, class and term; the term is the class's own year's (checked by the
+/// action, as for mark sheets). Each text at most 160 characters (CHECKs).
+model TermReportNote {
+  id                 String  @id @default(cuid())
+  schoolId           String
+  classId            String
+  termId             String
+  studentId          String
+  classTeacherRemark String?
+  headTeacherComment String?
+  /// Who last changed it.
+  updatedById        String
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  school    School        @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  /// CASCADE like mark sheets: a class goes only by reclassifying.
+  class     PhysicalClass @relation(fields: [classId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  term      Term          @relation(fields: [termId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  student   Student       @relation(fields: [studentId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  updatedBy User          @relation("TermReportNoteUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+
+  @@unique([classId, termId, studentId])
+  @@unique([id, schoolId])
+  @@index([schoolId])
+  @@index([studentId])
+}
+
+/// What a student's annual report card says in words (2026-11-04): the
+/// end-of-year decision and the head teacher's comment. The year is the
+/// class's. Either may be left out, for writing by hand.
+model YearReportNote {
+  id                 String             @id @default(cuid())
+  schoolId           String
+  classId            String
+  studentId          String
+  decision           PromotionDecision?
+  /// A TVET level's deliberation instead of `decision` (2026-12-09); CHECK
+  /// YearReportNote_one_decision allows at most one of the two.
+  deliberation       TvetDeliberation?
+  headTeacherComment String?
+  updatedById        String
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  school    School        @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  class     PhysicalClass @relation(fields: [classId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  student   Student       @relation(fields: [studentId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  updatedBy User          @relation("YearReportNoteUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+
+  @@unique([classId, studentId])
+  @@unique([id, schoolId])
+  @@index([schoolId])
+  @@index([studentId])
+}
+
+/// A TVET learner's re-assessment in one module for the year (2026-12-09):
+/// a percentage, one per learner, level (class) and module, entered only
+/// where the annual % is below the module's pass line (the action checks;
+/// the arithmetic is in lib/marks.ts). It decides C or NYC in place of the
+/// annual %. Audited: who entered it first and who last changed it.
+model ModuleReassessment {
+  id           String @id @default(cuid())
+  schoolId     String
+  classId      String
+  subjectId    String
+  studentId    String
+  /// 0-100 (CHECK ModuleReassessment_percent_range).
+  percent      Int
+  recordedById String
+  updatedById  String
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  school     School        @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  class      PhysicalClass @relation(fields: [classId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  subject    Subject       @relation(fields: [subjectId, schoolId], references: [id, schoolId], onDelete: Restrict)
+  student    Student       @relation(fields: [studentId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  recordedBy User          @relation("ModuleReassessmentRecordedBy", fields: [recordedById], references: [id], onDelete: Restrict)
+  updatedBy  User          @relation("ModuleReassessmentUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+
+  @@unique([classId, subjectId, studentId])
+  @@index([schoolId])
+  @@index([subjectId])
+  @@index([studentId])
+}
+
+/// A TVET school's pass lines for one academic year (2026-12-09): the
+/// percentage a module's annual mark (or re-assessment) must reach to be
+/// Competent. 50 / 50 / 70 by default. A year with no row uses the latest
+/// earlier year's, else the defaults; only the current year is changed, so an
+/// earlier year's decisions never move. Changed by administrators, the DOS
+/// and monitors. CHECKs keep each to 1-100.
+model TvetPassLine {
+  id                   String @id @default(cuid())
+  schoolId             String
+  academicYearId       String
+  complementaryPercent Int
+  generalPercent       Int
+  specificPercent      Int
+  updatedById          String
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  school       School       @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  academicYear AcademicYear @relation(fields: [academicYearId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  updatedBy    User         @relation("TvetPassLineUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+
+  @@unique([academicYearId])
+  @@index([schoolId])
+}
+
+/// Places a staff member on a class for one academic year, optionally for a
+/// specific subject. Ended rather than deleted, exactly like
+/// StudentClassEnrollment, so the record of who taught what survives.
+model StaffAssignment {
+  id             String @id @default(cuid())
+  schoolId       String
+  staffMemberId  String
+  classId        String
+  academicYearId String
+
+  /// NOTE 2 — the optional-subject problem.
+  /// A class-teacher assignment has no subject; a subject-teaching assignment
+  /// does. Prisma requires every scalar in a relation to share nullability, so
+  /// `subject` cannot reuse the non-null `schoolId` for its composite key.
+  /// Rather than give up database-level cross-school enforcement (or split this
+  /// into two near-identical tables), the subject relation carries its own
+  /// nullable copy of the school id, and a CHECK constraint in the migration
+  /// pins it to `schoolId`. One redundant column buys a real foreign key.
+  subjectId       String?
+  subjectSchoolId String?
+
+  role     StaffAssignmentRole @default(SUBJECT_TEACHER)
+  isActive Boolean             @default(true)
+
+  assignedAt DateTime  @default(now())
+  endedAt    DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  school       School        @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  staffMember  StaffMember   @relation(fields: [staffMemberId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  class        PhysicalClass @relation(fields: [classId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  academicYear AcademicYear  @relation(fields: [academicYearId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  subject      Subject?      @relation(fields: [subjectId, subjectSchoolId], references: [id, schoolId], onDelete: Restrict)
+
+  /// Postgres 18, so NULLS NOT DISTINCT is available: the migration replaces
+  /// this with a variant that treats two null subjects as equal, preventing the
+  /// same person being made class teacher of the same class twice.
+  @@unique([staffMemberId, classId, subjectId, academicYearId])
+  @@index([schoolId])
+  @@index([classId])
+  @@index([staffMemberId])
+  @@index([academicYearId])
+  @@index([subjectId])
+  @@index([classId, isActive])
+}
+
+/// One staff member, one day. Audit-trailed like DisciplineRecord.
+model StaffAttendanceRecord {
+  id            String @id @default(cuid())
+  schoolId      String
+  staffMemberId String
+  termId        String
+
+  /// Stored at UTC midnight, as every other date in this schema is.
+  date        DateTime
+  status      StaffAttendanceStatus
+  /// Only meaningful when status is LATE.
+  minutesLate Int?
+  notes       String?
+
+  /// Required audit field: who logged this.
+  recordedById String
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  school      School      @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  staffMember StaffMember @relation(fields: [staffMemberId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  term        Term        @relation(fields: [termId, schoolId], references: [id, schoolId], onDelete: Restrict)
+  recordedBy  User        @relation("StaffAttendanceRecordedBy", fields: [recordedById], references: [id], onDelete: Restrict)
+
+  /// One record per person per day; correcting a day is an update, not a
+  /// second row.
+  @@unique([staffMemberId, date])
+  @@index([schoolId])
+  @@index([staffMemberId, termId])
+  @@index([schoolId, date])
+  @@index([termId])
+  @@index([recordedById])
+}
+
+/// NOTE 3 — leave is modelled as a request with a decision, not as a flag.
+/// The request and the decision are separate audit fields, so "who asked" and
+/// "who approved" are both answerable later.
+model StaffLeaveRequest {
+  id            String @id @default(cuid())
+  schoolId      String
+  staffMemberId String
+
+  type      LeaveType
+  status    LeaveStatus @default(PENDING)
+  startDate DateTime
+  endDate   DateTime
+  reason    String?
+
+  /// NOTE 4 — working days are not stored.
+  /// A stored count drifts the moment the school calendar changes. It is
+  /// derived from startDate/endDate in one helper, the same way discipline
+  /// points are derived rather than kept as a running total.
+
+  requestedById String
+  decidedById   String?
+  decidedAt     DateTime?
+  decisionNote  String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  school      School      @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  staffMember StaffMember @relation(fields: [staffMemberId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  requestedBy User        @relation("StaffLeaveRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict)
+  decidedBy   User?       @relation("StaffLeaveDecidedBy", fields: [decidedById], references: [id], onDelete: Restrict)
+
+  @@index([schoolId])
+  @@index([staffMemberId])
+  @@index([schoolId, status])
+  @@index([schoolId, startDate])
+  @@index([requestedById])
+}
+
+// ---------------------------------------------------------------------------
+// Notifications
+// ---------------------------------------------------------------------------
+
+/// PENDING: written, not yet handed over. SENT: the provider accepted it —
+/// queued, not necessarily on the phone. DELIVERED: the provider confirmed it
+/// reached the handset. FAILED: refused at send, or reported undelivered later.
+enum SmsStatus {
+  PENDING
+  SENT
+  DELIVERED
+  FAILED
+}
+
+/// Which driver an SMS went through (2026-11-03). LOG: nothing left the
+/// building — no SMS provider was configured. Pindo is the backup to SwiftQom
+/// (`context/pindo-api.md`).
+enum SmsProviderKind {
+  LOG
+  SWIFTQOM
+  PINDO
+}
+
+/// The provider new SMS go through, chosen by a System Monitor on /system
+/// (2026-11-03). One row at most (CHECK id = 1); each server's database keeps
+/// its own. Without a row, or when the chosen provider is no longer configured,
+/// `lib/messaging/index.ts` falls back to SwiftQom, then Pindo, then the log.
+/// Switching is manual only: an automatic switch could text a parent twice.
+model SmsProviderSetting {
+  id          Int             @id @default(1)
+  provider    SmsProviderKind
+  /// Required audit field: who switched it last.
+  changedById String
+  updatedAt   DateTime        @updatedAt
+
+  changedBy User @relation("SmsProviderSettingChangedBy", fields: [changedById], references: [id], onDelete: Restrict)
+}
+
+/// A message a school wrote itself and sent to guardians it chose — the
+/// Messaging feature. One row per send; each guardian's copy is an SmsMessage.
+///
+/// Recipient counts and outcomes are derived from those messages, not stored
+/// here, so a retry or a late delivery report cannot leave a stale total.
+model SmsBroadcast {
+  id       String @id @default(cuid())
+  schoolId String
+  /// As sent, after folding into GSM-7. Each message snapshots it again.
+  body     String
+
+  /// Required audit field: who sent it.
+  requestedById String
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  school      School       @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  requestedBy User         @relation("SmsBroadcastRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict)
+  messages    SmsMessage[]
+
+  // Composite target, so a message cannot join another school's broadcast.
+  @@unique([id, schoolId])
+  @@index([schoolId, createdAt])
+  @@index([requestedById])
+}
+
+/// An SMS to a student's guardian — about a discipline record, or as one copy
+/// of a broadcast. Exactly one of the two; a CHECK in the migration says so.
+///
+/// Recorded rather than fired and forgotten. Sending happens through a third
+/// party over the network, which can be slow, fail, or succeed after the
+/// request that asked for it has gone — so the intent is written down first
+/// and the send reconciled against it. That also makes the question a school
+/// will actually ask answerable: was the parent told, when, and by whom.
+///
+/// Recording a violation must never fail because an SMS did, so nothing here
+/// is part of the discipline write.
+///
+/// `studentId` is the student whose guardian record supplied the number. A
+/// broadcast texts a number once, so siblings sharing a guardian are covered
+/// by one row, attached to one of them.
+model SmsMessage {
+  id                         String  @id @default(cuid())
+  schoolId                   String
+  /// The student whose record supplied the number. Null only for an account
+  /// link (accountLinkId), which is about a person, not a student (CHECK
+  /// SmsMessage_student_check). Optional, so the relation carries its own
+  /// copy of the school, pinned to schoolId — the same workaround as below.
+  studentId                  String?
+  studentSchoolId            String?
+  /// Both subjects are optional, and Prisma needs every scalar of a composite
+  /// relation to share nullability — so each carries its own copy of the
+  /// school, pinned to `schoolId` by CHECK constraints in the migration. The
+  /// same workaround as StaffAssignment.subjectSchoolId.
+  disciplineRecordId         String?
+  disciplineRecordSchoolId   String?
+  broadcastId                String?
+  broadcastSchoolId          String?
+  /// A notice to the guardian that the student was given permission to leave.
+  permissionId               String?
+  permissionSchoolId         String?
+  /// A notice to the guardian of a decision taken below the red line
+  /// (2026-11-28), with the relation's own copy of the school.
+  disciplineDecisionId       String?
+  disciplineDecisionSchoolId String?
+  /// An account link texted to a staff member or administrator with only a
+  /// phone (2026-10-20), paid from the wallet of the school it was issued in.
+  /// AccountLink is not school-owned, so there is no school copy. Its body is
+  /// stored with the link masked: the link must never sit here readably.
+  accountLinkId              String?
+
+  /// Snapshotted, not read through the guardian at display time: a number can
+  /// change, and the log has to say where the message actually went.
+  toPhone        String
+  /// Snapshotted for the same reason — the text as sent, not as it would be
+  /// composed today.
+  body           String
+  /// The body is an administrator's own wording, not the standard text
+  /// (2026-11-11). A discipline record whose latest text is edited carries
+  /// that wording forward: its next edit starts from it rather than from the
+  /// standard text. False for every message before this existed.
+  isEdited       Boolean @default(false)
+  /// What the school's wallet was charged for this message: its SMS parts,
+  /// snapshotted like the body. 0 for messages sent before the wallet existed.
+  /// Counts against the wallet unless the message failed without ever being
+  /// accepted — that is the refund. See `lib/messaging/wallet.ts`.
+  creditsCharged Int
+
+  status            SmsStatus       @default(PENDING)
+  attempts          Int             @default(0)
+  /// The driver this message was given to, set when the row is written, so
+  /// delivery is asked of the provider that has it even after a switch. No
+  /// default: every path that writes a message must say.
+  provider          SmsProviderKind
+  /// The provider's own id, for reconciling against their delivery reports.
+  providerMessageId String?
+  /// The provider's last word on it, as they spelled it ("queued", "sent").
+  /// Kept beside `status` because their vocabulary is wider than ours, and
+  /// an unfamiliar word should be visible rather than silently mapped.
+  providerStatus    String?
+  failureReason     String?
+
+  /// Required audit field: who asked for this to be sent.
+  requestedById String
+
+  sentAt          DateTime?
+  deliveredAt     DateTime?
+  /// When delivery was last asked about — polled for SwiftQom, which documents
+  /// no callback payload; for Pindo, the fallback when its delivery report is
+  /// missed. Also what throttles repeated checks.
+  statusCheckedAt DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  school             School              @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  student            Student?            @relation(fields: [studentId, studentSchoolId], references: [id, schoolId], onDelete: Cascade)
+  accountLink        AccountLink?        @relation(fields: [accountLinkId], references: [id], onDelete: Restrict)
+  disciplineRecord   DisciplineRecord?   @relation(fields: [disciplineRecordId, disciplineRecordSchoolId], references: [id, schoolId], onDelete: Cascade)
+  broadcast          SmsBroadcast?       @relation(fields: [broadcastId, broadcastSchoolId], references: [id, schoolId], onDelete: Cascade)
+  permission         StudentPermission?  @relation(fields: [permissionId, permissionSchoolId], references: [id, schoolId], onDelete: Cascade)
+  disciplineDecision DisciplineDecision? @relation(fields: [disciplineDecisionId, disciplineDecisionSchoolId], references: [id, schoolId], onDelete: Cascade)
+  requestedBy        User                @relation("SmsRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict)
+
+  @@index([schoolId])
+  @@index([studentId])
+  @@index([disciplineRecordId])
+  @@index([broadcastId, status])
+  @@index([permissionId])
+  @@index([disciplineDecisionId])
+  @@index([accountLinkId])
+  @@index([schoolId, status])
+  @@index([requestedById])
+  /// Pindo's delivery reports find their message by its id.
+  @@index([provider, providerMessageId])
+}
+
+/// PENDING: waiting for a System Monitor. APPROVED: `approvedQuantity` SMS
+/// were added to the wallet. REJECTED: nothing added; `decisionNote` says why.
+enum SmsCreditRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+/// A school asking for SMS for its message wallet, and the System Monitor's
+/// answer — or, when `isAllocation`, SMS the monitor granted unasked.
+///
+/// The wallet has no stored balance. It is every approved quantity less every
+/// message's `creditsCharged` — derived, so it cannot drift from what was
+/// actually granted and sent. Decisions are final; a school that needs more
+/// asks again. At most one request per school is PENDING (a partial unique
+/// index in the migration).
+model SmsCreditRequest {
+  id                String                 @id @default(cuid())
+  schoolId          String
+  requestedQuantity Int
+  /// The school's reason, for the monitor.
+  note              String?
+  status            SmsCreditRequestStatus @default(PENDING)
+
+  /// A grant the System Monitor made without being asked. Written already
+  /// APPROVED (a CHECK in the migration), with the monitor as both requester
+  /// and decider, so the derived balance counts it with no special case.
+  /// A negative `approvedQuantity` is a reduction: unused SMS taken back,
+  /// never more than the wallet holds (`reduceCredits`).
+  isAllocation Boolean @default(false)
+
+  /// Required audit field: who asked (the monitor, for an allocation).
+  requestedById String
+
+  /// Set only on approval; may differ from what was asked. Negative only on
+  /// an allocation that reduces the wallet (CHECKs in the migrations).
+  approvedQuantity Int?
+  /// Null until decided, then required (CHECK in the migration).
+  decidedById      String?
+  decidedAt        DateTime?
+  decisionNote     String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  school      School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  requestedBy User   @relation("SmsCreditRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict)
+  decidedBy   User?  @relation("SmsCreditDecidedBy", fields: [decidedById], references: [id], onDelete: Restrict)
+
+  @@unique([id, schoolId])
+  @@index([schoolId, status])
+  @@index([status, createdAt])
+  @@index([requestedById])
+  @@index([decidedById])
+}
+
+// ---------------------------------------------------------------------------
+// Permissions
+// ---------------------------------------------------------------------------
+
+/// Permission for a student to leave the school, and their return.
+///
+/// There is no status column. Upcoming, out, overdue and returned are derived
+/// from `departsAt`, `returnsBy` and `returnedAt` against the clock (see
+/// `lib/permissions.ts`), so a student cannot be left "out" by a status nobody
+/// remembered to update — overdue simply becomes true when `returnsBy` passes.
+///
+/// Both moments are real instants, entered in Kigali time and stored in UTC,
+/// unlike the date-only columns elsewhere in this schema.
+model StudentPermission {
+  id        String @id @default(cuid())
+  schoolId  String
+  studentId String
+
+  destination String
+  reason      String
+  departsAt   DateTime
+  /// When the student is expected back. A CHECK keeps it after `departsAt`.
+  returnsBy   DateTime
+
+  /// Required audit field: who gave the permission. Taken from the session,
+  /// never the form.
+  grantedById String
+
+  /// Both null until the return is confirmed, then both set (CHECK in the
+  /// migration): who confirmed it matters as much as when.
+  returnedAt         DateTime?
+  returnRecordedById String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  school           School       @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  student          Student      @relation(fields: [studentId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  grantedBy        User         @relation("StudentPermissionGrantedBy", fields: [grantedById], references: [id], onDelete: Restrict)
+  returnRecordedBy User?        @relation("StudentPermissionReturnRecordedBy", fields: [returnRecordedById], references: [id], onDelete: Restrict)
+  /// Opt-in texts to the guardian about this permission, chosen when granting.
+  smsMessages      SmsMessage[]
+
+  @@unique([id, schoolId])
+  @@index([schoolId, createdAt])
+  @@index([schoolId, returnedAt])
+  @@index([studentId])
+  @@index([grantedById])
+  @@index([returnRecordedById])
+}
+
+// ---------------------------------------------------------------------------
+// Support (2026-12-14): a school user's chat with the System Monitors.
+// ---------------------------------------------------------------------------
+
+/// One user's one chat, in one school, with every System Monitor. Read by that
+/// user and the monitors only, never by the school's administrators.
+///
+/// Whether it waits for an answer is derived (`lib/support.ts`): its latest
+/// message is the user's, and is later than `doneUpTo`. The "up to" columns
+/// hold the `createdAt` of a message, not the time of the click, so a message
+/// arriving in that moment is neither read nor done unseen.
+model SupportChat {
+  id       String @id @default(cuid())
+  schoolId String
+  userId   String
+
+  /// The latest message the user has seen, and the latest any monitor has:
+  /// the monitors share one inbox.
+  userReadUpTo     DateTime?
+  monitorsReadUpTo DateTime?
+
+  /// Marked done without a reply, up to this message, and by whom: both or
+  /// neither (CHECK SupportChat_done_check).
+  doneUpTo DateTime?
+  doneById String?
+
+  /// The latest user message the monitors were emailed about, and the latest
+  /// reply the user was (`lib/support-alerts.ts`): one email per wait.
+  monitorsEmailedUpTo DateTime?
+  userEmailedUpTo     DateTime?
+
+  createdAt DateTime @default(now())
+
+  school   School           @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  user     User             @relation("SupportChatUser", fields: [userId], references: [id], onDelete: Cascade)
+  doneBy   User?            @relation("SupportChatDoneBy", fields: [doneById], references: [id], onDelete: Restrict)
+  messages SupportMessage[]
+
+  @@unique([schoolId, userId])
+  @@unique([id, schoolId])
+  @@index([userId])
+  @@index([doneById])
+}
+
+/// One message. Never edited. It disappears 7 days after it was sent (decided
+/// 2026-12-14): every read leaves older ones out, and the hourly cleanup
+/// (`lib/support-cleanup.ts`) deletes them for good.
+model SupportMessage {
+  id       String @id @default(cuid())
+  schoolId String
+  chatId   String
+  senderId String
+
+  /// Which side wrote it. Stored, as a sender may become a monitor later.
+  fromMonitor Boolean
+  /// Empty only when it carries images (CHECK SupportMessage_body_check).
+  body        String
+  /// How many images it was sent with, 0 to 3.
+  imageCount  Int     @default(0)
+  /// Made by the sender's browser, so trying a failed message again cannot
+  /// save it twice.
+  clientKey   String
+  /// The school page the user was on (the path only). Never on a reply.
+  pagePath    String?
+
+  createdAt DateTime @default(now())
+
+  school School         @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  chat   SupportChat    @relation(fields: [chatId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  sender User           @relation("SupportMessageSender", fields: [senderId], references: [id], onDelete: Restrict)
+  images SupportImage[]
+
+  @@unique([id, schoolId])
+  @@unique([chatId, clientKey])
+  @@index([chatId, createdAt])
+  @@index([createdAt])
+  @@index([schoolId])
+  @@index([senderId])
+}
+
+/// One image of a support message (2026-12-14), stored privately on
+/// Cloudinary: nobody can fetch it there without a signature, and the app
+/// gives it only to the chat's user and the monitors.
+///
+/// The row is written before the upload and joined to its message after, and
+/// deleting the message only lets go of it (SET NULL). So a row with no
+/// message is a file to delete, whatever happened: a failed or abandoned send,
+/// or the end of the 7 days. The hourly cleanup deletes the file, then the row.
+model SupportImage {
+  id       String @id @default(cuid())
+  schoolId String
+
+  /// Both or neither, and the copy is the row's school (CHECK
+  /// SupportImage_message_check), as StaffAssignment.subjectSchoolId.
+  messageId       String?
+  messageSchoolId String?
+
+  /// Its place in the message, from 0.
+  position Int
+  publicId String @unique
+
+  createdAt DateTime @default(now())
+
+  school  School          @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  message SupportMessage? @relation(fields: [messageId, messageSchoolId], references: [id, schoolId], onDelete: SetNull)
+
+  @@unique([messageId, position])
+  @@index([schoolId])
+}

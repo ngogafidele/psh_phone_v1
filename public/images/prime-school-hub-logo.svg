@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none" role="img" aria-labelledby="title desc">
+  <title id="title">Prime School Hub</title>
+  <desc id="desc">Square modern Prime School Hub logo with one realistic open book on a white background.</desc>
+  <rect width="512" height="512" rx="0" fill="#FFFFFF"/>
+
+  <g transform="translate(76 54)">
+    <circle cx="180" cy="166" r="154" fill="#EFF6FF"/>
+    <path d="M38 286h284" stroke="#DBEAFE" stroke-width="18" stroke-linecap="round"/>
+
+    <path d="M62 123c40-24 78-22 118 6 40-28 78-30 118-6v143c-40-19-78-17-118 9-40-26-78-28-118-9V123Z" fill="#2563EB"/>
+    <path d="M78 132c34-17 66-15 96 7v108c-31-20-63-22-96-7V132Z" fill="#FFFFFF"/>
+    <path d="M186 139c30-22 62-24 96-7v108c-33-15-65-13-96 7V139Z" fill="#FFFFFF"/>
+    <path d="M80 146c31-13 60-10 91 10M80 169c31-13 60-10 91 10M80 192c31-13 60-10 91 10M80 215c31-13 60-10 91 10" stroke="#BFDBFE" stroke-width="6" stroke-linecap="round"/>
+    <path d="M189 156c31-20 60-23 91-10M189 179c31-20 60-23 91-10M189 202c31-20 60-23 91-10M189 225c31-20 60-23 91-10" stroke="#BFDBFE" stroke-width="6" stroke-linecap="round"/>
+    <path d="M180 129v146" stroke="#1D4ED8" stroke-width="11" stroke-linecap="round"/>
+    <path d="M65 263c39-16 77-14 115 12 38-26 76-28 115-12" stroke="#1E3A8A" stroke-width="12" stroke-linecap="round"/>
+    <path d="M62 123c40-24 78-22 118 6 40-28 78-30 118-6" stroke="#0F172A" stroke-width="6" stroke-linecap="round" opacity=".16"/>
+    <path d="M74 283c37-10 70-5 106 18 36-23 69-28 106-18" stroke="#0F172A" stroke-width="8" stroke-linecap="round" opacity=".14"/>
+  </g>
+
+  <text x="256" y="405" fill="#0F172A" font-family="Arial, Helvetica, sans-serif" font-size="45" font-weight="700" text-anchor="middle">Prime</text>
+  <text x="256" y="448" fill="#2563EB" font-family="Arial, Helvetica, sans-serif" font-size="30" font-weight="700" text-anchor="middle">SCHOOL HUB</text>
+</svg>

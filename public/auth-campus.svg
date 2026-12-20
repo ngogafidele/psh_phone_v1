@@ -1,0 +1,55 @@
+<svg width="1600" height="1000" viewBox="0 0 1600 1000" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="sky" x1="800" y1="0" x2="800" y2="1000" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#172554"/>
+      <stop offset="1" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="hill" x1="800" y1="580" x2="800" y2="1000" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#1E3A5F"/>
+      <stop offset="1" stop-color="#0B1630"/>
+    </linearGradient>
+    <filter id="softGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="22"/>
+    </filter>
+  </defs>
+  <rect width="1600" height="1000" fill="url(#sky)"/>
+  <circle cx="1250" cy="220" r="150" fill="#60A5FA" fill-opacity="0.18" filter="url(#softGlow)"/>
+  <circle cx="1250" cy="220" r="88" fill="#BFDBFE" fill-opacity="0.16"/>
+  <path d="M0 650C190 530 350 570 530 650C730 740 880 700 1050 610C1250 505 1430 545 1600 650V1000H0V650Z" fill="url(#hill)"/>
+  <path d="M0 770C210 650 400 690 590 790C780 890 990 780 1170 700C1340 625 1470 670 1600 745V1000H0V770Z" fill="#0B1630" fill-opacity="0.75"/>
+  <g opacity="0.8" stroke="#93C5FD" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
+    <!-- A stack of three books -->
+    <path d="M470 832H1130V892H470Z" fill="#CBD5E1" fill-opacity="0.12" stroke-opacity="0.55"/>
+    <path d="M510 772H1090V832H510Z" fill="#BFDBFE" fill-opacity="0.16" stroke-opacity="0.55"/>
+    <path d="M550 717H1050V772H550Z" fill="#CBD5E1" fill-opacity="0.12" stroke-opacity="0.55"/>
+    <path d="M530 832V892M570 772V832M610 717V772" stroke-opacity="0.45"/>
+    <path d="M1080 848H1130M1080 862H1130M1080 876H1130M1040 788H1090M1040 802H1090M1040 816H1090M1000 732H1050M1000 745H1050M1000 758H1050" stroke-opacity="0.3" stroke-width="3"/>
+    <path d="M660 862H900M700 802H940M680 745H860" stroke-opacity="0.35" stroke-width="3"/>
+    <!-- An open book on top -->
+    <path d="M800 712C740 680 650 674 586 690V622C650 606 740 612 800 646Z" fill="#BFDBFE" fill-opacity="0.18" stroke-opacity="0.65"/>
+    <path d="M800 712C860 680 950 674 1014 690V622C950 606 860 612 800 646Z" fill="#BFDBFE" fill-opacity="0.18" stroke-opacity="0.65"/>
+    <path d="M800 646V712" stroke-opacity="0.55"/>
+    <path d="M626 640C680 632 730 636 772 656M626 660C680 652 730 656 772 676M890 636C930 632 960 634 974 638M828 656C870 636 920 632 974 638M828 676C870 656 920 652 974 658" stroke-opacity="0.35" stroke-width="3"/>
+    <!-- A graduation cap above -->
+    <path d="M800 452L940 506L800 560L660 506Z" fill="#BFDBFE" fill-opacity="0.2" stroke-opacity="0.7"/>
+    <path d="M724 532V580C764 606 836 606 876 580V532" fill="#CBD5E1" fill-opacity="0.1" stroke-opacity="0.6"/>
+    <path d="M940 506V572" stroke-opacity="0.6"/>
+    <circle cx="940" cy="582" r="10" fill="#60A5FA" fill-opacity="0.55" stroke="none"/>
+    <!-- A pencil leaning on the stack -->
+    <g transform="translate(1222 652) rotate(16)">
+      <path d="M-17 0H17V196H-17Z" fill="#BFDBFE" fill-opacity="0.16" stroke-opacity="0.6"/>
+      <path d="M-17 0H17V-22C17 -30 -17 -30 -17 -22Z" fill="#60A5FA" fill-opacity="0.45" stroke-opacity="0.6"/>
+      <path d="M-17 196L0 238L17 196" fill="#CBD5E1" fill-opacity="0.14" stroke-opacity="0.6"/>
+      <path d="M-5 226L0 238L5 226Z" fill="#93C5FD" fill-opacity="0.7" stroke="none"/>
+      <path d="M0 8V188" stroke-opacity="0.3" stroke-width="3"/>
+    </g>
+    <!-- A globe on its stand -->
+    <circle cx="360" cy="770" r="62" fill="#BFDBFE" fill-opacity="0.14" stroke-opacity="0.6"/>
+    <path d="M298 770H422M360 708V832M360 708C330 730 330 810 360 832M360 708C390 730 390 810 360 832M308 740H412M308 800H412" stroke-opacity="0.35" stroke-width="3"/>
+    <path d="M282 770C282 820 320 852 360 852C400 852 438 820 438 770" stroke-opacity="0.5"/>
+    <path d="M360 852V876M322 892H398L384 876H336Z" fill="#CBD5E1" fill-opacity="0.12" stroke-opacity="0.55"/>
+  </g>
+  <g fill="#93C5FD" fill-opacity="0.32">
+    <circle cx="210" cy="610" r="7"/><circle cx="260" cy="580" r="5"/><circle cx="1370" cy="570" r="7"/><circle cx="1430" cy="600" r="5"/>
+  </g>
+</svg>

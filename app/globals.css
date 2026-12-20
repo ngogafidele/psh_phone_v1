@@ -1,0 +1,400 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+/* Dark applies under `.dark`, and to the whole document while the System
+   Monitor's layout is mounted (it carries `data-theme="monitor-dark"`). Matching
+   on the document rather than a wrapper is what reaches dialogs and menus,
+   which Base UI portals to <body>, outside the layout. */
+@custom-variant dark (&:is(.dark *, :root:has([data-theme="monitor-dark"]) *));
+
+/* ---------------------------------------------------------------------------
+   Design tokens
+   ---------------------------------------------------------------------------
+   The palette is Tailwind's slate ramp plus blue-600 as the primary. Every
+   value named in the product spec appears verbatim below, tagged with its spec
+   name. Gap-filling shades (slate-100 for muted surfaces, for example) are
+   drawn from the same ramp so the whole system stays in one colour family.
+
+   Semantic first: components reference --success / --danger / --border rather
+   than raw hex, so re-theming happens here and nowhere else.
+--------------------------------------------------------------------------- */
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+  --font-heading: var(--font-geist-sans);
+
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+
+  /* Project-specific semantic colours, beyond what shadcn ships. */
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-soft: var(--primary-soft);
+  --color-navy: var(--navy);
+  --color-navy-soft: var(--navy-soft);
+  --color-success: var(--success);
+  --color-success-strong: var(--success-strong);
+  --color-success-foreground: var(--success-foreground);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-strong: var(--warning-strong);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-warning-soft: var(--warning-soft);
+  --color-danger: var(--danger);
+  --color-danger-strong: var(--danger-strong);
+  --color-danger-foreground: var(--danger-foreground);
+  --color-danger-soft: var(--danger-soft);
+  --color-info: var(--info);
+  --color-info-strong: var(--info-strong);
+  --color-info-foreground: var(--info-foreground);
+  --color-info-soft: var(--info-soft);
+
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+:root {
+  /* Restrained corners — the spec asks for institutional, not playful. */
+  --radius: 0.5rem;
+
+  --background: #f8fafc; /* spec: Background  */
+  --foreground: #0f172a; /* spec: Text        */
+
+  --card: #ffffff; /* spec: Surface */
+  --card-foreground: #0f172a;
+  --popover: #ffffff;
+  --popover-foreground: #0f172a;
+
+  --primary: #2563eb; /* spec: Primary       */
+  --primary-foreground: #ffffff;
+  --primary-hover: #1d4ed8; /* spec: Primary hover */
+  --primary-soft: #eff6ff; /* spec: Soft primary  */
+
+  --navy: #0f172a; /* spec: Deep navy      */
+  --navy-soft: #1e293b; /* spec: Secondary navy */
+
+  /* Neutral surfaces for secondary buttons, muted rows and hover states. */
+  --secondary: #f1f5f9;
+  --secondary-foreground: #0f172a;
+  --muted: #f1f5f9;
+  --muted-foreground: #64748b; /* spec: Muted text */
+  --accent: #f1f5f9;
+  --accent-foreground: #0f172a;
+
+  --border: #e2e8f0; /* spec: Border */
+  /* Form-field edges must reach 3:1 against the surface (WCAG 1.4.11): 3.19:1
+     on white, 3.05:1 on the page. Decision D1, 2026-11-26. */
+  --input: #8391a7;
+  --ring: #2563eb; /* focus rings are primary, so they are unmistakable */
+
+  /* Two shades per semantic, because the spec's mid-tones are indicator
+     colours, not text colours: white on #16a34a is only 3.3:1.
+       --x         exact spec value. Fills, bars, dots, chart series, glyphs on
+                   white — graphics, where WCAG asks for 3:1.
+       --x-strong  one step darker. ANY text, and any solid fill that carries
+                   white text. Clears 4.5:1 on white, on the page background
+                   and on its own soft tint.
+       --x-soft    tint for badge and callout backgrounds. */
+  --success: #16a34a; /* spec: Success */
+  --success-strong: #15803d;
+  --success-foreground: #ffffff;
+  --success-soft: #f0fdf4;
+  --warning: #d97706; /* spec: Warning */
+  --warning-strong: #b45309;
+  --warning-foreground: #ffffff;
+  --warning-soft: #fffbeb;
+  --danger: #dc2626; /* spec: Danger */
+  --danger-strong: #b91c1c;
+  --danger-foreground: #ffffff;
+  --danger-soft: #fef2f2;
+  --info: #0891b2; /* spec: Info */
+  --info-strong: #0e7490;
+  --info-foreground: #ffffff;
+  --info-soft: #ecfeff;
+
+  /* shadcn calls the danger slot "destructive"; keep both in step. */
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+
+  /* Charts lead with the primary family and only widen when a series needs
+     separating — no rainbow by default. */
+  --chart-1: #2563eb;
+  --chart-2: #0891b2;
+  --chart-3: #7c3aed;
+  --chart-4: #d97706;
+  --chart-5: #16a34a;
+
+  /* The feature workspace sidebar is deep navy against white content: the
+     institutional split the spec's palette is built around. */
+  --sidebar: #0f172a;
+  --sidebar-foreground: #cbd5e1;
+  --sidebar-primary: #2563eb;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #1e293b;
+  --sidebar-accent-foreground: #f8fafc;
+  --sidebar-border: #1e293b;
+  --sidebar-ring: #3b82f6;
+}
+
+/* The System Monitor's pages (/system) are dark; every school page stays light.
+   `.dark` is kept as the general hook the shadcn primitives expect.
+   scripts/check-contrast.mjs finds this block by the `.dark {` line. */
+:root:has([data-theme="monitor-dark"]),
+.dark {
+  /* Native scrollbars, date pickers and <select> menus follow suit. */
+  color-scheme: dark;
+
+  --background: #0f172a;
+  --foreground: #f8fafc;
+
+  --card: #1e293b;
+  --card-foreground: #f8fafc;
+  --popover: #1e293b;
+  --popover-foreground: #f8fafc;
+
+  --primary: #60a5fa;
+  --primary-foreground: #0f172a;
+  --primary-hover: #93c5fd;
+  --primary-soft: #172554;
+
+  --navy: #020617;
+  --navy-soft: #0f172a;
+
+  --secondary: #334155;
+  --secondary-foreground: #f8fafc;
+  --muted: #1e293b;
+  --muted-foreground: #94a3b8;
+  --accent: #334155;
+  --accent-foreground: #f8fafc;
+
+  /* Lighter than --card, or dividers inside a card would vanish into it. */
+  --border: #334155;
+  --input: #64748b; /* 3.07:1 on the #1e293b card (D1) */
+  --ring: #60a5fa;
+
+  --success: #22c55e;
+  --success-strong: #4ade80;
+  --success-foreground: #052e16;
+  --success-soft: #14532d;
+  --warning: #f59e0b;
+  --warning-strong: #fbbf24;
+  --warning-foreground: #451a03;
+  --warning-soft: #78350f;
+  --danger: #f87171;
+  --danger-strong: #fca5a5;
+  --danger-foreground: #450a0a;
+  --danger-soft: #450a0a;
+  --info: #06b6d4;
+  --info-strong: #22d3ee;
+  --info-foreground: #083344;
+  --info-soft: #164e63;
+
+  --destructive: #f87171;
+  --destructive-foreground: #450a0a;
+
+  --chart-1: #60a5fa;
+  --chart-2: #06b6d4;
+  --chart-3: #a78bfa;
+  --chart-4: #f59e0b;
+  --chart-5: #22c55e;
+
+  --sidebar: #020617;
+  --sidebar-foreground: #cbd5e1;
+  --sidebar-primary: #60a5fa;
+  --sidebar-primary-foreground: #0f172a;
+  --sidebar-accent: #1e293b;
+  --sidebar-accent-foreground: #f8fafc;
+  --sidebar-border: #1e293b;
+  --sidebar-ring: #60a5fa;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+  }
+
+  html {
+    @apply font-sans;
+  }
+
+  /* Headings carry the hierarchy the spec asks for; tight tracking keeps large
+     text from feeling shouty. */
+  h1,
+  h2,
+  h3,
+  h4 {
+    @apply font-semibold tracking-tight text-foreground;
+  }
+
+  /* Keyboard focus must always be visible, and the indicator itself must reach
+     3:1 (the old ring-ring/50 halo was 2.14:1 on white). A solid outline with a
+     gap works on any surface; components that draw their own ring set
+     outline-none and use ring-ring at full strength. */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  /* Removes the 300 ms double-tap wait on phones. */
+  a,
+  button,
+  input,
+  select,
+  textarea,
+  label,
+  summary,
+  [role="button"] {
+    touch-action: manipulation;
+  }
+}
+
+/* The page-loading bar (components/layout/navigation-progress.tsx). */
+@keyframes nav-progress {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+
+/* People who ask for less motion get none: dialogs appear, skeletons hold still. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Printing a page from the browser (results, rosters, a profile).
+   Report cards, slips and every "Download PDF" are built on the server by
+   PDFKit and are not affected by anything here.
+--------------------------------------------------------------------------- */
+@page {
+  size: A4;
+  margin: 12mm;
+}
+
+/* A page that is a wide grid (class results) prints landscape. */
+@page wide {
+  size: A4 landscape;
+  margin: 10mm;
+}
+
+[data-print-page="wide"] {
+  page: wide;
+}
+
+@media print {
+  :root {
+    color-scheme: light;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  /* Navigation, controls and anything marked screen-only. */
+  [data-print="hide"],
+  [data-slot="button"],
+  [data-slot="dialog-content"],
+  [data-slot="dialog-overlay"],
+  [data-sonner-toaster],
+  nav,
+  header,
+  aside {
+    display: none !important;
+  }
+
+  main {
+    padding: 0 !important;
+    max-width: none !important;
+  }
+
+  * {
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+
+  /* Tables print whole: no scroll box, the header repeats on each page and a
+     row never splits across two pages. */
+  [data-slot="table-container"] {
+    overflow: visible !important;
+  }
+
+  table {
+    width: 100% !important;
+    border-collapse: collapse;
+  }
+
+  thead {
+    display: table-header-group;
+  }
+
+  tr {
+    break-inside: avoid;
+  }
+
+  th,
+  td {
+    position: static !important;
+    border-bottom: 1px solid #9ca3af !important;
+    white-space: normal !important;
+  }
+
+  a {
+    color: inherit !important;
+    text-decoration: none !important;
+  }
+}

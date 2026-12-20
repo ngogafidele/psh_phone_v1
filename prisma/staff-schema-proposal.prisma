@@ -1,0 +1,339 @@
+// PROPOSAL ONLY — not part of the live schema, not migrated.
+//
+// Staff feature schema addition, written against the patterns already in
+// prisma/schema.prisma:
+//
+//   * schoolId denormalised onto every school-owned table
+//   * @@unique([id, schoolId]) so cross-entity relations can use a COMPOSITE
+//     foreign key (x, schoolId) -> (id, schoolId), making "a record from
+//     another school" impossible at the database level rather than merely
+//     filtered out in application code
+//   * audit columns are onDelete: Restrict, so history cannot be orphaned
+//   * per-academic-year scoping, mirroring StudentClassEnrollment
+//
+// Read the NOTE comments — they mark the four places where I made a judgement
+// call you may want to overrule.
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum StaffPosition {
+  HEAD_TEACHER
+  DEPUTY_HEAD
+  TEACHER
+  ADMINISTRATOR
+  BURSAR
+  LIBRARIAN
+  COUNSELLOR
+  SUPPORT
+  OTHER
+}
+
+enum EmploymentType {
+  FULL_TIME
+  PART_TIME
+  CONTRACT
+  VOLUNTEER
+}
+
+enum StaffStatus {
+  ACTIVE
+  ON_LEAVE
+  SUSPENDED
+  RESIGNED
+  RETIRED
+}
+
+enum StaffAssignmentRole {
+  CLASS_TEACHER
+  SUBJECT_TEACHER
+  ASSISTANT
+}
+
+enum StaffAttendanceStatus {
+  PRESENT
+  LATE
+  ABSENT
+  EXCUSED
+  ON_LEAVE
+}
+
+enum LeaveType {
+  ANNUAL
+  SICK
+  MATERNITY
+  PATERNITY
+  COMPASSIONATE
+  STUDY
+  UNPAID
+  OTHER
+}
+
+enum LeaveStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+// ---------------------------------------------------------------------------
+// Staff
+// ---------------------------------------------------------------------------
+
+/// Deliberately StaffMember, not Staff: every other model here is singular, and
+/// `prisma.staff.findMany()` would read as though it returned one row.
+model StaffMember {
+  id       String @id @default(cuid())
+  schoolId String
+
+  /// Human-facing staff ID, unique per school. Mirrors Student.studentNumber.
+  staffNumber String
+  firstName   String
+  middleName  String?
+  lastName    String
+  gender      Gender
+
+  dateOfBirth DateTime?
+  email       String?
+  phone       String?
+
+  position       StaffPosition
+  employmentType EmploymentType
+  status         StaffStatus    @default(ACTIVE)
+  /// Free text rather than an enum: departments vary far too much by school.
+  department     String?
+  qualification  String?
+
+  hireDate DateTime
+  endDate  DateTime?
+
+  /// NOTE 1 — optional link to a login account.
+  /// Nullable because most staff will not have one, and not every User is
+  /// staff (a System Monitor is not). The unique pair below allows many staff
+  /// rows with no account, since Postgres treats NULLs as distinct.
+  userId String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  school      School                 @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  user        User?                  @relation("StaffAccount", fields: [userId], references: [id], onDelete: SetNull)
+  assignments StaffAssignment[]
+  attendance  StaffAttendanceRecord[]
+  leave       StaffLeaveRequest[]
+
+  @@unique([schoolId, staffNumber])
+  @@unique([schoolId, userId])
+  @@unique([id, schoolId])
+  @@index([schoolId])
+  @@index([schoolId, status])
+  @@index([schoolId, position])
+  @@index([schoolId, lastName, firstName])
+}
+
+/// A subject the school teaches. School-owned so two schools can both have
+/// "Mathematics" without sharing a row.
+model Subject {
+  id       String  @id @default(cuid())
+  schoolId String
+  name     String
+  /// Short code for tables and timetables, e.g. MATH.
+  code     String?
+  /// Only meaningful for PRIMARY_AND_SECONDARY schools, as on PhysicalClass.
+  section  SchoolSection?
+  isActive Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  school      School            @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  assignments StaffAssignment[]
+
+  @@unique([schoolId, name])
+  @@unique([id, schoolId])
+  @@index([schoolId])
+  @@index([schoolId, isActive])
+}
+
+/// Places a staff member on a class for one academic year, optionally for a
+/// specific subject. Ended rather than deleted, exactly like
+/// StudentClassEnrollment, so the record of who taught what survives.
+model StaffAssignment {
+  id             String @id @default(cuid())
+  schoolId       String
+  staffMemberId  String
+  classId        String
+  academicYearId String
+
+  /// NOTE 2 — the optional-subject problem.
+  /// A class-teacher assignment has no subject; a subject-teaching assignment
+  /// does. Prisma requires every scalar in a relation to share nullability, so
+  /// `subject` cannot reuse the non-null `schoolId` for its composite key.
+  /// Rather than give up database-level cross-school enforcement (or split this
+  /// into two near-identical tables), the subject relation carries its own
+  /// nullable copy of the school id, and a CHECK constraint in the migration
+  /// pins it to `schoolId`. One redundant column buys a real foreign key.
+  subjectId       String?
+  subjectSchoolId String?
+
+  role     StaffAssignmentRole @default(SUBJECT_TEACHER)
+  isActive Boolean             @default(true)
+
+  assignedAt DateTime  @default(now())
+  endedAt    DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  school       School        @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  staffMember  StaffMember   @relation(fields: [staffMemberId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  class        PhysicalClass @relation(fields: [classId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  academicYear AcademicYear  @relation(fields: [academicYearId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  subject      Subject?      @relation(fields: [subjectId, subjectSchoolId], references: [id, schoolId], onDelete: Restrict)
+
+  /// Postgres 18, so NULLS NOT DISTINCT is available: the migration replaces
+  /// this with a variant that treats two null subjects as equal, preventing the
+  /// same person being made class teacher of the same class twice.
+  @@unique([staffMemberId, classId, subjectId, academicYearId])
+  @@index([schoolId])
+  @@index([classId])
+  @@index([staffMemberId])
+  @@index([academicYearId])
+  @@index([subjectId])
+  @@index([classId, isActive])
+}
+
+/// One staff member, one day. Audit-trailed like DisciplineRecord.
+model StaffAttendanceRecord {
+  id            String @id @default(cuid())
+  schoolId      String
+  staffMemberId String
+  termId        String
+
+  /// Stored at UTC midnight, as every other date in this schema is.
+  date        DateTime
+  status      StaffAttendanceStatus
+  /// Only meaningful when status is LATE.
+  minutesLate Int?
+  notes       String?
+
+  /// Required audit field: who logged this.
+  recordedById String
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  school      School      @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  staffMember StaffMember @relation(fields: [staffMemberId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  term        Term        @relation(fields: [termId, schoolId], references: [id, schoolId], onDelete: Restrict)
+  recordedBy  User        @relation("StaffAttendanceRecordedBy", fields: [recordedById], references: [id], onDelete: Restrict)
+
+  /// One record per person per day; correcting a day is an update, not a
+  /// second row.
+  @@unique([staffMemberId, date])
+  @@index([schoolId])
+  @@index([staffMemberId, termId])
+  @@index([schoolId, date])
+  @@index([termId])
+  @@index([recordedById])
+}
+
+/// NOTE 3 — leave is modelled as a request with a decision, not as a flag.
+/// The request and the decision are separate audit fields, so "who asked" and
+/// "who approved" are both answerable later.
+model StaffLeaveRequest {
+  id            String @id @default(cuid())
+  schoolId      String
+  staffMemberId String
+
+  type      LeaveType
+  status    LeaveStatus @default(PENDING)
+  startDate DateTime
+  endDate   DateTime
+  reason    String?
+
+  /// NOTE 4 — working days are not stored.
+  /// A stored count drifts the moment the school calendar changes. It is
+  /// derived from startDate/endDate in one helper, the same way discipline
+  /// points are derived rather than kept as a running total.
+
+  requestedById String
+  decidedById   String?
+  decidedAt     DateTime?
+  decisionNote  String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  school      School      @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  staffMember StaffMember @relation(fields: [staffMemberId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  requestedBy User        @relation("StaffLeaveRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict)
+  decidedBy   User?       @relation("StaffLeaveDecidedBy", fields: [decidedById], references: [id], onDelete: Restrict)
+
+  @@index([schoolId])
+  @@index([staffMemberId])
+  @@index([schoolId, status])
+  @@index([schoolId, startDate])
+  @@index([requestedById])
+}
+
+// ---------------------------------------------------------------------------
+// Back-relations to add to existing models (these models are NOT redefined
+// here; these are the lines that get inserted into the real schema).
+// ---------------------------------------------------------------------------
+//
+// model School {
+//   staff             StaffMember[]
+//   subjects          Subject[]
+//   staffAssignments  StaffAssignment[]
+//   staffAttendance   StaffAttendanceRecord[]
+//   staffLeave        StaffLeaveRequest[]
+// }
+//
+// model User {
+//   staffProfiles       StaffMember[]           @relation("StaffAccount")
+//   recordedStaffAttendance StaffAttendanceRecord[] @relation("StaffAttendanceRecordedBy")
+//   requestedStaffLeave StaffLeaveRequest[]     @relation("StaffLeaveRequestedBy")
+//   decidedStaffLeave   StaffLeaveRequest[]     @relation("StaffLeaveDecidedBy")
+// }
+//
+// model AcademicYear { staffAssignments StaffAssignment[] }
+// model Term         { staffAttendance  StaffAttendanceRecord[] }
+// model PhysicalClass{ staffAssignments StaffAssignment[] }
+
+// ---------------------------------------------------------------------------
+// Hand-written constraints for the migration (Prisma cannot express these)
+// ---------------------------------------------------------------------------
+//
+// -- A subject assignment can only reference a subject from the same school.
+// ALTER TABLE "StaffAssignment"
+//   ADD CONSTRAINT "StaffAssignment_subject_same_school"
+//   CHECK ("subjectSchoolId" IS NULL OR "subjectSchoolId" = "schoolId");
+//
+// -- A subject id and its school id are supplied together or not at all.
+// ALTER TABLE "StaffAssignment"
+//   ADD CONSTRAINT "StaffAssignment_subject_pair"
+//   CHECK (num_nulls("subjectId", "subjectSchoolId") IN (0, 2));
+//
+// -- Two null subjects must collide, so nobody is class teacher of the same
+// -- class twice. Replaces the Prisma-generated unique index.
+// DROP INDEX "StaffAssignment_staffMemberId_classId_subjectId_academicYearId_key";
+// CREATE UNIQUE INDEX "StaffAssignment_staffMemberId_classId_subjectId_academicYearId_key"
+//   ON "StaffAssignment" ("staffMemberId", "classId", "subjectId", "academicYearId")
+//   NULLS NOT DISTINCT;
+//
+// -- At most one active class teacher per class per year.
+// CREATE UNIQUE INDEX "StaffAssignment_one_class_teacher"
+//   ON "StaffAssignment" ("classId", "academicYearId")
+//   WHERE "isActive" AND "role" = 'CLASS_TEACHER';
+//
+// -- Leave cannot end before it starts.
+// ALTER TABLE "StaffLeaveRequest"
+//   ADD CONSTRAINT "StaffLeaveRequest_dates_ordered"
+//   CHECK ("endDate" >= "startDate");
+//
+// -- Lateness is only meaningful for a LATE record, and must be positive.
+// ALTER TABLE "StaffAttendanceRecord"
+//   ADD CONSTRAINT "StaffAttendanceRecord_minutes_late"
+//   CHECK (("status" = 'LATE' AND "minutesLate" > 0) OR ("status" <> 'LATE' AND "minutesLate" IS NULL));

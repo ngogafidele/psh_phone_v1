@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none" role="img" aria-labelledby="title desc">
+  <title id="title">Prime Systems Hub</title>
+  <desc id="desc">Square minimalist Prime Systems Hub software company logo with a code window and connected system nodes on a white background.</desc>
+  <rect width="512" height="512" fill="#FFFFFF"/>
+
+  <g transform="translate(94 66)">
+    <rect x="54" y="18" width="216" height="216" rx="58" fill="#EFF6FF"/>
+    <rect x="78" y="50" width="168" height="140" rx="28" fill="#FFFFFF" stroke="#2563EB" stroke-width="14"/>
+    <path d="M85 91h154" stroke="#DBEAFE" stroke-width="12" stroke-linecap="round"/>
+    <circle cx="108" cy="74" r="6" fill="#2563EB"/>
+    <circle cx="128" cy="74" r="6" fill="#2563EB"/>
+    <circle cx="148" cy="74" r="6" fill="#2563EB"/>
+
+    <path d="M139 118 116 141l23 23M185 118l23 23-23 23M170 113l-17 56" stroke="#0F172A" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <path d="M162 50V24M162 190v26M78 120H52M246 120h26" stroke="#2563EB" stroke-width="10" stroke-linecap="round"/>
+    <circle cx="162" cy="24" r="9" fill="#2563EB"/>
+    <circle cx="162" cy="216" r="9" fill="#2563EB"/>
+    <circle cx="52" cy="120" r="9" fill="#2563EB"/>
+    <circle cx="272" cy="120" r="9" fill="#2563EB"/>
+
+    <path d="M105 190 84 211M219 190l21 21" stroke="#2563EB" stroke-width="10" stroke-linecap="round"/>
+    <circle cx="84" cy="211" r="9" fill="#2563EB"/>
+    <circle cx="240" cy="211" r="9" fill="#2563EB"/>
+
+    <path d="M68 262h188" stroke="#0F172A" stroke-width="8" stroke-linecap="round" opacity=".12"/>
+  </g>
+
+  <text x="256" y="405" fill="#0F172A" font-family="Arial, Helvetica, sans-serif" font-size="45" font-weight="700" text-anchor="middle">Prime</text>
+  <text x="256" y="448" fill="#2563EB" font-family="Arial, Helvetica, sans-serif" font-size="30" font-weight="700" text-anchor="middle">SYSTEMS HUB</text>
+</svg>
